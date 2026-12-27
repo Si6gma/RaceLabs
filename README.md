@@ -1,190 +1,96 @@
-# Telemetry Suite
+# RaceLabs
 
-A production-grade, real-time sim racing telemetry platform inspired by professional motorsport engineering tools like MoTeC i2, AIM RaceStudio, and F1 pit wall software.
+Live telemetry, lap recording and lap comparison for F1 23, self-hosted and viewed in the browser.
 
 ## Architecture
 
 ```
-F1 Game UDP Telemetry
+F1 23 UDP telemetry (port 20777)
         ↓
-Python UDP Receiver (port 20777)
-        ↓
-Telemetry Decoder (F1 23/24 binary protocol)
-        ↓
-Realtime Telemetry Bus
-        ↓
-WebSocket Broadcaster ──→ Frontend Dashboard
-        ↓
-Telemetry Recorder ──→ InfluxDB (time-series)
-        ↓
-PostgreSQL (metadata/sessions)
+UDP receiver → decoder → telemetry pipeline
+        ├─→ WebSocket (msgpack) → live dashboard
+        ├─→ lap recorder ──────→ PostgreSQL / TimescaleDB ← CSV import
+        ├─→ sector and DRS zone learners ──↑
+        └─→ race lights → Home Assistant (optional)
 ```
 
 ## Tech Stack
 
-**Frontend**
-- React 18 + TypeScript
-- Vite (build tool)
-- TailwindCSS (styling)
-- Zustand (state management)
-- HTML5 Canvas (high-frequency telemetry rendering)
-- WebSocket client (real-time streaming)
-
-**Backend**
-- Python 3.11 + FastAPI
-- Async UDP listener
-- WebSocket broadcaster
-- SQLAlchemy Async + PostgreSQL
-- InfluxDB client
-
-**Infrastructure**
-- Docker + Docker Compose
-- NGINX reverse proxy
-- Redis (caching/pub-sub)
+- **Frontend:** React 18, TypeScript, Vite, Tailwind CSS, Zustand, HTML5 Canvas
+- **Backend:** Python 3.11, FastAPI, SQLAlchemy (async), PostgreSQL with TimescaleDB
+- **Infrastructure:** Docker Compose, NGINX
 
 ## Features
 
-### Live Dashboard
-- Real-time speed, gear, RPM display
-- Throttle/brake gauges
-- Steering wheel visualization
-- DRS/ERS indicators
-- Tyre temperature and wear
-- Live track map
-- G-force readouts
-- Fuel monitoring
-
-### Telemetry Charts
-- Canvas-rendered high-frequency traces
-- Multi-graph overlay (speed, throttle, brake, RPM, steering, G-force, gear, DRS)
-- Synchronized hover cursor
-- Pause/play controls
-- Graph toggles
-
-### Track Map
-- GPS position rendering
-- Speed heatmap overlay
-- Throttle/brake overlays
-- Zoom and pan
-- Live car marker with heading
-
-### Lap Comparison
-- Multi-lap selection
-- Delta calculations
-- Sector time comparison
-- Best lap detection
-- Visual delta bars
-
-### Session Management
-- Session history table
-- Export capabilities
-- Best lap tracking
-- Live/offline status
-
-### Analytics
-- Speed statistics
-- Engine telemetry
-- Input analysis
-- G-force peaks
-- Tyre degradation
-- Session summaries
+- **Live:** track map with the whole grid, driver inputs, tyres, ERS, timing tower with sector colours
+  and gaps, and a telemetry trace of the current lap. Any car in the session can be viewed.
+- **Recording:** press REC and every completed lap is saved, along with every car's laps and positions.
+  In time trial the ghosts' laps are recorded too. The switch survives restarts.
+- **Recorded:** sessions grouped by race week, with up to six laps overlaid. Shows delta, segment times,
+  corner speeds and braking points, and results for the grid.
+- **Replay:** play a recorded session back through the live page.
+- **CSV:** import laps from a CSV file and export any session.
+- **Race lights:** flags, sector colours and session events on two lamps through Home Assistant.
 
 ## Quick Start
 
-### Prerequisites
-- Docker + Docker Compose
-- F1 23 or F1 24 (for live telemetry)
+You need Docker with Docker Compose, and F1 23.
 
 ### Run with Docker
 
 ```bash
-docker-compose up -d
+docker compose up -d
 ```
 
-Services:
-- Frontend: http://localhost:3000
+- App: http://localhost (or http://localhost:3000 without the proxy)
 - Backend API: http://localhost:8000
-- InfluxDB: http://localhost:8086
 
-### Configure F1 Game
+### Configure the game
 
-In F1 23/24:
-1. Go to Settings → Telemetry Settings
-2. Enable UDP Telemetry Output
-3. Set IP to your machine's IP
-4. Set Port to `20777`
-5. Format: 2023 or 2024
+In Settings → Telemetry Settings, turn UDP telemetry on, set the IP to the machine running RaceLabs,
+the port to `20777` and the format to `2023`. The decoder follows the F1 23 packet layout
+(see `DataOutput Guide.md`), so other formats are not read correctly.
+
+### Settings
+
+| Variable | Where | Purpose |
+|----------|-------|---------|
+| `CONTROL_KEY` | `.env` | When set, recording, lights, imports, renames and deletes need this key, entered on the Config page. **Without it, anyone who can reach the server can make changes.** |
+| `HA_TOKEN` | `.env.lights` | Home Assistant token. Race lights stay off without it. |
+| `HA_LIGHT_LEFT`, `HA_LIGHT_RIGHT` | `.env.lights` | The two light entities. |
+
+PostgreSQL is published on this machine only (`127.0.0.1:5432`).
 
 ### Development
 
-**Backend**
+The backend needs a TimescaleDB database, which `docker compose up -d postgres` provides.
+
 ```bash
 cd backend
 pip install -r requirements.txt
 uvicorn app.main:app --reload --port 8000
 ```
 
-**Frontend**
 ```bash
 cd frontend
 npm install
 npm run dev
 ```
 
-## UDP Protocol
+The dev server sends API calls to `http://localhost:8000`. Set `VITE_PROXY_TARGET` in
+`frontend/.env.local` to use another backend.
 
-The decoder supports the Codemasters F1 23/24 telemetry protocol:
+### Checks
 
-| Packet Type | ID | Data |
-|------------|-----|------|
-| Motion | 0 | Position, G-forces, suspension |
-| Session | 1 | Weather, track temp, session info |
-| Lap Data | 2 | Lap times, sectors, position |
-| Car Telemetry | 6 | Speed, throttle, brake, RPM, temps |
-| Car Status | 7 | Fuel, tyres, ERS, damage |
-| Car Damage | 10 | Detailed damage |
-
-## Performance
-
-- **Target latency**: <100ms end-to-end
-- **UI updates**: 60 FPS via requestAnimationFrame
-- **Canvas rendering**: GPU-accelerated
-- **WebSocket**: No polling, pure push architecture
-- **Frame buffering**: Configurable ring buffers
-
-## Project Structure
-
+```bash
+cd backend && python -m unittest discover -s tests -t .
+cd frontend && npm run lint && npm run build
 ```
-.
-├── backend/
-│   ├── app/
-│   │   ├── main.py           # FastAPI app
-│   │   ├── decoder.py        # F1 UDP decoder
-│   │   ├── telemetry.py      # Processing pipeline
-│   │   ├── websocket.py      # WS manager
-│   │   ├── udp_receiver.py   # UDP listener
-│   │   ├── models.py         # SQLAlchemy models
-│   │   ├── database.py       # DB connection
-│   │   └── config.py         # Settings
-│   ├── Dockerfile
-│   └── requirements.txt
-├── frontend/
-│   ├── src/
-│   │   ├── pages/            # All views
-│   │   ├── components/       # Reusable UI
-│   │   ├── stores/           # Zustand state
-│   │   ├── hooks/            # WebSocket hook
-│   │   ├── types/            # TypeScript types
-│   │   └── utils/            # Formatters/colors
-│   ├── Dockerfile
-│   └── package.json
-├── nginx/
-│   └── nginx.conf
-├── postgres/
-│   └── init/
-├── docker-compose.yml
-└── .env
-```
+
+### Deployment
+
+`systemd/` holds a timer that runs `scripts/auto-deploy.sh` every 2 minutes. It pulls `main` and rebuilds
+the containers when there are new commits, so a push to `main` goes live.
 
 ## License
 

@@ -83,6 +83,7 @@ export interface CornerMetrics {
 
 const BRAKE_ON = 0.1;
 const FULL_THROTTLE = 0.95;
+const BRAKE_LIFT_M = 30; // a release shorter than this is still the same braking zone
 const LOOK_BACK = 150;   // samples to search before the apex for the braking point
 const LOOK_AHEAD = 200;  // samples to search after the apex for full throttle
 
@@ -99,7 +100,11 @@ export function cornerMetrics(lap: TelemetryPoint[], corner: Corner): CornerMetr
   let i = apex;
   while (i > 0 && lap[i].brake < BRAKE_ON && apex - i < LOOK_BACK) i--;
   if (lap[i].brake >= BRAKE_ON) {
-    while (i > 0 && lap[i - 1].brake >= BRAKE_ON && apex - i < LOOK_BACK) i--;
+    // A short lift mid-corner does not start a new braking zone, so step over it.
+    for (let j = i - 1; j >= 0 && apex - j <= LOOK_BACK; j--) {
+      if (lap[j].brake >= BRAKE_ON) i = j;
+      else if (lap[i].cumulative_distance - lap[j].cumulative_distance > BRAKE_LIFT_M) break;
+    }
     brakeOn = lap[i].cumulative_distance;
   }
   let fullThrottle: number | null = null;
@@ -126,4 +131,34 @@ export function lapStats(lap: TelemetryPoint[]): LapStats {
   }
   const n = lap.length;
   return { fullThrottlePct: (full / n) * 100, brakingPct: (braking / n) * 100, coastingPct: (coasting / n) * 100 };
+}
+
+// ── The whole comparison ─────────────────────────────────────────────────────
+export interface LapAnalysis {
+  corners: Corner[];
+  perLap: Array<{
+    id: string;
+    /** Null on the reference lap itself. */
+    delta: number[] | null;
+    segments: (number | null)[];
+    stats: LapStats;
+    corners: CornerMetrics[];
+  }>;
+}
+
+// The first lap is the reference: every other lap's delta is measured against it.
+export function analyseLaps(laps: Array<{ id: string; samples: TelemetryPoint[] }>, segments: number): LapAnalysis | null {
+  const ref = laps[0];
+  if (!ref) return null;
+  const corners = detectCorners(ref.samples);
+  return {
+    corners,
+    perLap: laps.map(lap => ({
+      id: lap.id,
+      delta: lap === ref ? null : deltaTrace(ref.samples, lap.samples),
+      segments: segmentTimes(lap.samples, segments),
+      stats: lapStats(lap.samples),
+      corners: corners.map(c => cornerMetrics(lap.samples, c)),
+    })),
+  };
 }

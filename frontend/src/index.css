@@ -1,5 +1,3 @@
-@import url('https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap');
-
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -14,13 +12,24 @@
     -moz-osx-font-smoothing: grayscale;
   }
 
-  ::-webkit-scrollbar { width: 3px; height: 3px; }
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
   ::-webkit-scrollbar-track { background: transparent; }
-  ::-webkit-scrollbar-thumb { @apply bg-motorsport-dim; }
+  ::-webkit-scrollbar-thumb { @apply bg-motorsport-border-strong; }
   ::-webkit-scrollbar-thumb:hover { @apply bg-motorsport-muted; }
   ::-webkit-scrollbar-corner { background: transparent; }
 
   * { border-color: theme('colors.motorsport.border'); }
+
+  p { text-wrap: pretty; }
+
+  :is(a, button, [role='button'], [role='option'], input[type='range']):focus-visible {
+    outline: 2px solid theme('colors.motorsport.orange');
+    outline-offset: -2px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, ::before, ::after { animation: none !important; transition: none !important; }
+  }
 }
 
 @layer components {
@@ -29,24 +38,10 @@
     @apply bg-motorsport-panel border border-motorsport-border;
   }
 
-  /* Panel section header — left orange accent bar */
-  .panel-header {
-    @apply px-3 h-8 border-b border-motorsport-border flex items-center gap-2 shrink-0;
-    border-left: 2px solid theme('colors.motorsport.orange');
-  }
-
-  .panel-section {
-    @apply px-2.5 py-1.5 border-b border-motorsport-border/60;
-  }
-
   /* ── Typography ── */
   .eng-label {
     @apply text-[12px] text-motorsport-muted uppercase font-semibold leading-none;
     letter-spacing: 0.06em;
-  }
-
-  .telemetry-value {
-    @apply font-telemetry tabular-nums;
   }
 
   /* ── Bars ── */
@@ -64,52 +59,15 @@
            border font-telemetry tracking-wide uppercase;
   }
 
-  /* ── Badges ── */
-  .badge-live {
-    @apply inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] font-semibold border
-           bg-motorsport-green/10 text-motorsport-green border-motorsport-green/30 uppercase tracking-wide;
-  }
-  .badge-saved {
-    @apply inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] font-semibold border
-           bg-motorsport-muted/10 text-motorsport-muted border-motorsport-border uppercase tracking-wide;
-  }
-  .badge-csv {
-    @apply inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] font-semibold border
-           bg-motorsport-blue/10 text-motorsport-blue border-motorsport-blue/30 uppercase tracking-wide;
-  }
-
-  /* ── Table ── */
-  .table-row-interactive {
-    @apply border-b border-motorsport-border/40 hover:bg-motorsport-surface/50 cursor-pointer transition-colors;
-  }
-
-  /* ── Form elements ── */
-  .field {
-    @apply bg-motorsport-dark border border-motorsport-border px-3 py-1.5 text-sm
-           text-motorsport-text placeholder-motorsport-dim
-           focus:outline-none focus:border-motorsport-cyan/60 focus:ring-1 focus:ring-motorsport-cyan/20
-           transition-colors;
-  }
-
   .icon-btn {
     @apply p-1.5 hover:bg-motorsport-surface transition-colors text-motorsport-muted hover:text-motorsport-text;
   }
 
-  .btn-primary {
-    @apply flex items-center gap-1.5 px-3 py-1.5 bg-motorsport-orange text-black
-           text-[12px] font-bold uppercase tracking-widest
-           hover:bg-orange-500 active:scale-95 transition-all;
-    letter-spacing: 0.1em;
+  /* An action on a list row: quiet until the row is pointed at, always there on touch */
+  .row-action {
+    @apply shrink-0 transition-opacity;
   }
-
-  .btn-ghost {
-    @apply flex items-center gap-1.5 px-3 py-1.5 bg-transparent text-motorsport-muted
-           text-[12px] font-semibold uppercase tracking-wider
-           border border-motorsport-border hover:border-motorsport-muted/50 hover:text-motorsport-text transition-all;
+  @media (hover: hover) {
+    .group:not(:hover) .row-action:not(:focus-visible) { opacity: 0; }
   }
-
-  /* ── Legacy aliases ── */
-  .telemetry-label { @apply eng-label; }
-  .gauge-bar { @apply eng-bar-track; }
-  .gauge-fill { @apply eng-bar-fill; }
 }

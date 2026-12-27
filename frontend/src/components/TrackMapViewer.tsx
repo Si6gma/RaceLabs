@@ -1,5 +1,8 @@
 import { useEffect, useRef, useCallback } from 'react';
 import type { TelemetryPoint } from '@/utils/telemetryAdapter';
+import { trackColours, type TrackColouring } from '@/utils/trackColours';
+
+const RIBBON_WIDTH = 6;
 
 interface LapTrace {
   data: TelemetryPoint[];
@@ -13,11 +16,13 @@ interface CurrentPoint {
 
 interface Props {
   laps: LapTrace[];
+  /** Anything but 'laps' paints the first lap as a gradient, over the others in their own colours. */
+  colouring: TrackColouring;
   currentPoint?: TelemetryPoint | null;
   currentPoints?: CurrentPoint[];
 }
 
-export default function TrackMapViewer({ laps, currentPoint, currentPoints }: Props) {
+export default function TrackMapViewer({ laps, colouring, currentPoint, currentPoints }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const drawRef = useRef<() => void>(() => {});
   const rafRef = useRef<number | null>(null);
@@ -43,7 +48,13 @@ export default function TrackMapViewer({ laps, currentPoint, currentPoints }: Pr
   // Main draw effect — re-runs when lap data or current point changes
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas || laps.length === 0) return;
+    if (!canvas) return;
+    if (laps.length === 0) {
+      canvas.getContext('2d')?.clearRect(0, 0, canvas.width, canvas.height);
+      return;
+    }
+
+    const ribbon = colouring === 'laps' ? null : trackColours(laps[0].data, colouring);
 
     const draw = () => {
       const ctx = canvas.getContext('2d');
@@ -92,7 +103,7 @@ export default function TrackMapViewer({ laps, currentPoint, currentPoints }: Pr
       ctx.translate(-cx, -cy);
 
       laps.forEach(({ data, color }, lapIdx) => {
-        if (data.length === 0) return;
+        if (data.length === 0 || (ribbon && lapIdx === 0)) return;
         ctx.strokeStyle = color;
         ctx.lineWidth = (lapIdx === 0 ? 2 : 1.5) / S;
         ctx.globalAlpha = laps.length === 1 ? 1 : 0.8;
@@ -104,6 +115,18 @@ export default function TrackMapViewer({ laps, currentPoint, currentPoints }: Pr
         ctx.stroke();
       });
       ctx.globalAlpha = 1;
+      if (ribbon) {
+        const { data } = laps[0];
+        ctx.lineWidth = RIBBON_WIDTH / S;
+        ctx.lineCap = 'round';
+        for (let i = 1; i < data.length; i++) {
+          ctx.strokeStyle = ribbon[i];
+          ctx.beginPath();
+          ctx.moveTo(data[i - 1].world_position_x, data[i - 1].world_position_y);
+          ctx.lineTo(data[i].world_position_x, data[i].world_position_y);
+          ctx.stroke();
+        }
+      }
       ctx.restore();
 
       // Start line and sector lines from the reference lap: short ticks across
@@ -171,7 +194,7 @@ export default function TrackMapViewer({ laps, currentPoint, currentPoints }: Pr
       observer.disconnect();
       drawRef.current = () => {};
     };
-  }, [laps]);
+  }, [laps, colouring]);
 
   // Redraw the dots when the hovered position moves
   useEffect(() => { scheduleDraw(); }, [currentPoint, currentPoints, scheduleDraw]);

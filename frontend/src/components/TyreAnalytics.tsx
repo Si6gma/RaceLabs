@@ -27,7 +27,7 @@ const TEMP_BANDS: [number, string][] = [
 ];
 
 function tempColor(t: number): string {
-  if (t === 0) return '#5F7183';
+  if (t === 0) return '#7689A0';
   return TEMP_BANDS.find(([max]) => t < max)![1];
 }
 
@@ -43,25 +43,25 @@ function TyreCard({
   const hasData   = surface > 0 || inner > 0;
 
   return (
-    <div className="bg-motorsport-dark flex flex-col gap-2 p-2.5 min-h-0">
+    <div className="bg-motorsport-dark flex flex-col justify-between gap-1 px-2.5 py-2 min-h-0">
       {/* Surface temperature is the headline: the number the colour bands judge */}
       <div className="flex items-baseline justify-between">
         <span className="text-[13px] font-bold tracking-wide text-motorsport-text">{label}</span>
-        <span className="font-telemetry text-[26px] font-bold tabular-nums leading-none" style={{ color: tempColor(surface) }}>
+        <span className="font-telemetry text-[24px] font-bold tabular-nums leading-none" style={{ color: tempColor(surface) }}>
           {surface > 0 ? `${tempValue(surface, tempUnit).toFixed(0)}°` : '--'}
         </span>
       </div>
       <div className="flex items-baseline justify-between">
-        <span className="text-[12px] text-motorsport-muted font-semibold">inner</span>
+        <span className="text-[12px] leading-none text-motorsport-muted font-semibold">inner</span>
         <span className="font-telemetry text-[14px] tabular-nums leading-none" style={{ color: tempColor(inner) }}>
           {inner > 0 ? `${tempValue(inner, tempUnit).toFixed(0)}°` : '--'}
         </span>
       </div>
 
       {/* Tread left: bar drains as the tyre wears */}
-      <div className="flex items-baseline justify-between pt-1">
-        <span className="text-[12px] text-motorsport-muted font-semibold">wear</span>
-        <span className="font-telemetry text-[14px] tabular-nums leading-none" style={{ color: hasData ? wearColor : '#5F7183' }}>
+      <div className="flex items-baseline justify-between">
+        <span className="text-[12px] leading-none text-motorsport-muted font-semibold">wear</span>
+        <span className="font-telemetry text-[14px] tabular-nums leading-none" style={{ color: hasData ? wearColor : '#7689A0' }}>
           {hasData ? `${wear.toFixed(0)}%` : '--'}
         </span>
       </div>
@@ -70,8 +70,8 @@ function TyreCard({
       </div>
 
       <div className="flex items-baseline justify-between">
-        <span className="text-[12px] text-motorsport-muted font-semibold">pressure</span>
-        <span className="font-telemetry text-[13px] text-motorsport-text tabular-nums leading-none">
+        <span className="text-[12px] leading-none text-motorsport-muted font-semibold">pressure</span>
+        <span className="font-telemetry text-[14px] text-motorsport-text tabular-nums leading-none">
           {pressure > 0 ? pressureText(pressure, pressureUnit) : '--'}
         </span>
       </div>
@@ -92,8 +92,20 @@ function TyreAnalytics({
   const pressureUnit = useSettings(s => s.pressureUnit);
 
   return (
-    <div className="telemetry-panel relative h-full overflow-hidden p-2 grid grid-cols-2 grid-rows-2 gap-2">
+    <div className="telemetry-panel h-full overflow-hidden flex flex-col">
+      <div className="flex items-center justify-between px-3 h-7 shrink-0">
+        <span className="eng-label">Tyres</span>
+        {meta.name && (
+          <span className="flex items-baseline gap-1.5">
+            <span className="text-[14px] font-bold tracking-wide leading-none" style={{ color: meta.color }}>{meta.name}</span>
+            {tyreAgeLaps > 0 && (
+              <span className="font-telemetry text-[12px] text-motorsport-muted tabular-nums leading-none">{tyreAgeLaps} {tyreAgeLaps === 1 ? 'lap' : 'laps'}</span>
+            )}
+          </span>
+        )}
+      </div>
       {/* Laid out as the car: fronts on top */}
+      <div className="flex-1 min-h-0 px-2 pb-2 grid grid-cols-2 grid-rows-2 gap-2">
       {TYRE_LABELS.map((lbl, i) => (
         <TyreCard
           key={lbl}
@@ -106,16 +118,7 @@ function TyreAnalytics({
           pressureUnit={pressureUnit}
         />
       ))}
-
-      {/* Compound sits at the hub, between the four tyres */}
-      {meta.name && (
-        <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 flex items-baseline gap-1.5 px-2.5 py-1 bg-motorsport-panel border border-motorsport-border-strong">
-          <span className="text-[14px] font-bold tracking-wide leading-none" style={{ color: meta.color }}>{meta.name}</span>
-          {tyreAgeLaps > 0 && (
-            <span className="font-telemetry text-[12px] text-motorsport-muted tabular-nums leading-none">{tyreAgeLaps}L</span>
-          )}
-        </div>
-      )}
+      </div>
     </div>
   );
 }

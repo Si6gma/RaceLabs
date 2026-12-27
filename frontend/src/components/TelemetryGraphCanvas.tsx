@@ -1,4 +1,5 @@
 import { memo, useEffect, useRef } from 'react';
+import { speedLabel, speedValue, type SpeedUnit } from '@/stores/settingsStore';
 import type { TelemetryPoint } from '@/utils/telemetryAdapter';
 
 export interface ChannelDef {
@@ -25,13 +26,19 @@ export const CHANNELS: ChannelDef[] = [
   { key: 'delta_time', label: 'Delta', color: '#94a3b8', min: -5, max: 5, scale: 0.3, offset: 0.35, unit: 's', decimals: 3 },
 ];
 
+/** The channels as this browser reads them: speed in the unit chosen on the Config page. */
+export const channelsIn = (unit: SpeedUnit): ChannelDef[] => CHANNELS.map(ch =>
+  ch.key === 'speed_kmh' ? { ...ch, unit: ` ${speedLabel(unit)}`, transform: v => speedValue(v, unit) } : ch,
+);
+
 export const DEFAULT_VISIBLE = new Set(['speed_kmh', 'throttle', 'brake']);
 
 // Recorded.tsx mirrors left/right in its GRAPH_PAD for the cursor maths.
 const PAD = { top: 20, right: 60, bottom: 40, left: 50 };
 const BAND_GAP = 4;
 const GRID_COLS = 8;
-const X_TICKS = 6;
+const MAX_X_TICKS = 6;
+const MIN_TICK_WIDTH = 72;
 const CURSOR_DOT_RADIUS = 3;
 const REF_LINE_WIDTH = 2;
 const LINE_WIDTH = 1.5;
@@ -58,6 +65,7 @@ interface Props {
   zoomRange: [number, number];
   effectivePosition: number;
   cursorLocked: boolean;
+  speedUnit: SpeedUnit;
   xField?: 'normalized_track_position' | 'timestamp';
   timeWindow?: number; // seconds, for time-based graphs
 }
@@ -102,8 +110,8 @@ function channelRange(def: ChannelDef, laps: LapData[]): BandChannel {
 }
 
 // Visible channels in CHANNELS order, one band each; throttle and brake share.
-function groupChannels(visibleChannels: Set<string>): ChannelDef[][] {
-  return CHANNELS
+function groupChannels(visibleChannels: Set<string>, unit: SpeedUnit): ChannelDef[][] {
+  return channelsIn(unit)
     .filter(ch => visibleChannels.has(ch.key as string))
     .reduce<ChannelDef[][]>((groups, ch) => {
       const sharedIdx = isPedal(ch) ? groups.findIndex(g => g.some(isPedal)) : -1;
@@ -112,10 +120,10 @@ function groupChannels(visibleChannels: Set<string>): ChannelDef[][] {
     }, []);
 }
 
-function buildLayout(width: number, height: number, visibleChannels: Set<string>, laps: LapData[]): Layout {
+function buildLayout(width: number, height: number, visibleChannels: Set<string>, laps: LapData[], unit: SpeedUnit): Layout {
   const graphWidth = width - PAD.left - PAD.right;
   const graphHeight = height - PAD.top - PAD.bottom;
-  const groups = groupChannels(visibleChannels);
+  const groups = groupChannels(visibleChannels, unit);
   const n = groups.length;
   const bandHeight = n > 0 ? (graphHeight - BAND_GAP * (n - 1)) / n : 0;
   const bands = groups.map((group, i) => ({
@@ -201,7 +209,7 @@ const crisp = (v: number) => Math.round(v) + 0.5;
 
 const fmtTick = (ch: ChannelDef, v: number) => {
   const t = ch.transform ? ch.transform(v) : v;
-  return Number.isInteger(t) ? String(t) : t.toFixed(1);
+  return Number.isInteger(t) ? String(t) : t.toFixed(ch.decimals === 0 ? 0 : 1);
 };
 
 const fmtDistance = (dist: number) => (dist >= 1000 ? `${(dist / 1000).toFixed(2)} km` : `${Math.round(dist)} m`);
@@ -345,9 +353,10 @@ function drawXAxis(ctx: CanvasRenderingContext2D, layout: Layout, laps: LapData[
   ctx.font = AXIS_FONT;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'alphabetic';
-  for (let t = 0; t <= X_TICKS; t++) {
-    const targetPos = zStart + (t / X_TICKS) * posSpan;
-    const x = PAD.left + (t / X_TICKS) * layout.graphWidth;
+  const ticks = Math.max(1, Math.min(MAX_X_TICKS, Math.floor(layout.graphWidth / MIN_TICK_WIDTH)));
+  for (let t = 0; t <= ticks; t++) {
+    const targetPos = zStart + (t / ticks) * posSpan;
+    const x = PAD.left + (t / ticks) * layout.graphWidth;
     const label = xm.isTimeBased
       ? `${(xm.timeMin + targetPos * xm.timeSpan - xm.timeMax).toFixed(0)}s`
       : fmtDistance(ref.data[Math.max(0, Math.min(ref.data.length - 1, Math.round(targetPos * (ref.data.length - 1))))]?.cumulative_distance ?? 0);
@@ -361,7 +370,7 @@ function drawData(canvas: HTMLCanvasElement, props: Props) {
   const { ctx, width, height } = prepared;
   const { laps, visibleChannels, zoomRange, xField, timeWindow } = props;
 
-  const layout = buildLayout(width, height, visibleChannels, laps);
+  const layout = buildLayout(width, height, visibleChannels, laps, props.speedUnit);
   const xm = buildXMapper(laps, xField, timeWindow);
 
   ctx.fillStyle = BG;
@@ -386,7 +395,7 @@ function drawCursor(canvas: HTMLCanvasElement, props: Props) {
   const [zStart, zEnd] = zoomRange;
   if (effectivePosition < zStart || effectivePosition > zEnd) return;
 
-  const layout = buildLayout(width, height, visibleChannels, laps);
+  const layout = buildLayout(width, height, visibleChannels, laps, props.speedUnit);
   const xm = buildXMapper(laps, xField, timeWindow);
   const x = PAD.left + ((effectivePosition - zStart) / Math.max(1e-9, zEnd - zStart)) * layout.graphWidth;
 
@@ -419,7 +428,7 @@ function drawCursor(canvas: HTMLCanvasElement, props: Props) {
 // ── Component ────────────────────────────────────────────────────────────────
 
 function TelemetryGraphCanvas(props: Props) {
-  const { laps, visibleChannels, zoomRange, effectivePosition, cursorLocked, xField = 'normalized_track_position', timeWindow } = props;
+  const { laps, visibleChannels, zoomRange, effectivePosition, cursorLocked, speedUnit, xField = 'normalized_track_position', timeWindow } = props;
   const dataCanvasRef = useRef<HTMLCanvasElement>(null);
   const cursorCanvasRef = useRef<HTMLCanvasElement>(null);
   const drawRef = useRef<() => void>(() => {});
@@ -428,17 +437,17 @@ function TelemetryGraphCanvas(props: Props) {
   useEffect(() => {
     const canvas = dataCanvasRef.current;
     if (!canvas || laps.length === 0) return;
-    drawRef.current = () => drawData(canvas, { laps, visibleChannels, zoomRange, effectivePosition, cursorLocked, xField, timeWindow });
+    drawRef.current = () => drawData(canvas, { laps, visibleChannels, zoomRange, effectivePosition, cursorLocked, speedUnit, xField, timeWindow });
     drawRef.current();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [laps, visibleChannels, zoomRange, xField, timeWindow]);
+  }, [laps, visibleChannels, zoomRange, speedUnit, xField, timeWindow]);
 
   useEffect(() => {
     const canvas = cursorCanvasRef.current;
     if (!canvas) return;
-    cursorDrawRef.current = () => drawCursor(canvas, { laps, visibleChannels, zoomRange, effectivePosition, cursorLocked, xField, timeWindow });
+    cursorDrawRef.current = () => drawCursor(canvas, { laps, visibleChannels, zoomRange, effectivePosition, cursorLocked, speedUnit, xField, timeWindow });
     cursorDrawRef.current();
-  }, [laps, visibleChannels, zoomRange, effectivePosition, cursorLocked, xField, timeWindow]);
+  }, [laps, visibleChannels, zoomRange, effectivePosition, cursorLocked, speedUnit, xField, timeWindow]);
 
   // Persistent observers, created once; they call whatever draw is current
   useEffect(() => {

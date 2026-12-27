@@ -372,10 +372,14 @@ function TrackMap({
       rafId = requestAnimationFrame(loop);
     };
     rafId = requestAnimationFrame(loop);
+    // Text drawn before the web font arrives is in a fallback face
+    document.fonts.ready.then(() => { needsDraw.current = true; });
 
     const onVis = () => { if (document.visibilityState === 'visible') needsDraw.current = true; };
     document.addEventListener('visibilitychange', onVis);
-    return () => { cancelAnimationFrame(rafId); document.removeEventListener('visibilitychange', onVis); };
+    const resized = new ResizeObserver(() => { needsDraw.current = true; });
+    if (canvasRef.current) resized.observe(canvasRef.current);
+    return () => { cancelAnimationFrame(rafId); resized.disconnect(); document.removeEventListener('visibilitychange', onVis); };
   }, []);
 
   // ── React effect: update live-trace data + mark dirty ─────────────────────

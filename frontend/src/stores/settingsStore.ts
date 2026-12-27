@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+import type { TrackColouring } from '@/utils/trackColours';
 
 // Per-browser preferences. Nothing here changes what is recorded, only how it reads.
 export type SpeedUnit = 'kmh' | 'mph';
@@ -18,6 +19,8 @@ interface SettingsState {
   traceHeight: 240 | 320 | 400;
   /** Default playback rate for replays. */
   replaySpeed: 0.5 | 1 | 2 | 4;
+  /** What the Recorded track map's line is coloured by. */
+  trackColouring: TrackColouring;
   set: <K extends keyof Omit<SettingsState, 'set'>>(key: K, value: SettingsState[K]) => void;
 }
 
@@ -31,6 +34,7 @@ export const useSettings = create<SettingsState>()(
       hideAiDrivers: false,
       traceHeight: 320,
       replaySpeed: 1,
+      trackColouring: 'pedals',
       set: (key, value) => set({ [key]: value } as Partial<SettingsState>),
     }),
     { name: 'racelabs.settings' },

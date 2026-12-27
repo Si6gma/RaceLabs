@@ -7,7 +7,7 @@ import CarSelector from '@/components/CarSelector';
 import DriverTag from '@/components/DriverTag';
 
 const SECTOR_COLOURS: Record<SectorColour, string> = {
-  purple: '#8855FF',
+  purple: '#B388FF',
   green:  '#00E85A',
   yellow: '#FFD000',
   none:   '#9AACBE',
@@ -33,15 +33,15 @@ function GapRow({ label, gap, name, teamId, behind, pace }: {
       <div className="flex items-center justify-between gap-2">
         <span className="eng-label">{label}</span>
         <span className="flex items-center gap-2 min-w-0">
-          <span className="text-[14px] font-semibold tracking-wide text-motorsport-text truncate">{gap ? name : '—'}</span>
+          <span className="text-[14px] font-semibold tracking-wide text-motorsport-text truncate">{gap ? name : '--'}</span>
           {gap && <DriverTag name={name} teamId={teamId} size="sm" />}
         </span>
       </div>
-      <span className="font-telemetry text-[28px] font-bold tabular-nums leading-none" style={{ color: gap ? '#E8EEF4' : '#5F7183' }}>
+      <span className="font-telemetry text-[28px] font-bold tabular-nums leading-none" style={{ color: gap ? '#E8EEF4' : '#7689A0' }}>
         {gap ? `${behind ? '+' : '−'}${(gap.gapMs / 1000).toFixed(3)}s` : '--.---'}
       </span>
       <span className="flex items-baseline justify-between h-[13px] leading-none">
-        <span className="font-telemetry text-[13px] font-semibold tabular-nums" style={{ color: good == null ? '#5F7183' : good ? GOOD : BAD }}>
+        <span className="font-telemetry text-[13px] font-semibold tabular-nums" style={{ color: good == null ? '#7689A0' : good ? GOOD : BAD }}>
           {pace ? `${pace.ms >= 0 ? '+' : '−'}${(Math.abs(pace.ms) / 1000).toFixed(3)} ${pace.ms >= 0 ? 'slower' : 'faster'}` : gap ? 'waiting for a full lap' : ''}
         </span>
         {pace && <span className="text-[12px] text-motorsport-muted font-semibold">lap {pace.lap}</span>}
@@ -103,7 +103,7 @@ function TimingTower() {
 
       <div className="flex-1 min-h-0 flex flex-col overflow-hidden divide-y divide-motorsport-border">
         {/* P10 on the left; the running lap time over the lap count on the right */}
-        <div className="px-3 py-3 flex items-end justify-between shrink-0">
+        <div className="px-3 py-2.5 flex items-end justify-between shrink-0">
           <div className="flex items-end gap-2">
             <span
               className="font-telemetry font-bold leading-none tabular-nums text-motorsport-text"
@@ -136,7 +136,7 @@ function TimingTower() {
         {/* Races: gaps to the cars either side. Otherwise: delta vs best.
             Both take the same height so nothing below moves between sessions. */}
         {isRace ? (
-        <div className="px-3 py-3 bg-motorsport-dark shrink-0 h-[180px] flex flex-col justify-between">
+        <div className="px-3 py-3 bg-motorsport-dark flex-1 min-h-[176px] max-h-[220px] flex flex-col justify-between">
           <GapRow
             label="Ahead" behind={false} gap={gaps.ahead}
             name={gaps.ahead ? nameOf(gaps.ahead.carIndex) : ''}
@@ -151,13 +151,13 @@ function TimingTower() {
           />
         </div>
         ) : (
-        <div className="px-3 py-3 bg-motorsport-dark shrink-0 h-[180px] flex flex-col justify-center gap-2">
+        <div className="px-3 py-3 bg-motorsport-dark flex-1 min-h-[176px] max-h-[220px] flex flex-col justify-center gap-2">
           <span className="eng-label">Last lap vs best</span>
           <span
             className="font-telemetry font-bold tabular-nums leading-none"
             style={{
               fontSize: '36px',
-              color: deltaMs == null ? '#5F7183' : deltaColor(deltaMs),
+              color: deltaMs == null ? '#7689A0' : deltaColor(deltaMs),
             }}
           >
             {deltaMs == null
@@ -175,7 +175,7 @@ function TimingTower() {
                 <span className="eng-label">S{i + 1}</span>
                 <span
                   className="font-telemetry text-[15px] font-semibold tabular-nums leading-none"
-                  style={{ color: sec ? SECTOR_COLOURS[sec.colour] : '#5F7183' }}
+                  style={{ color: sec ? SECTOR_COLOURS[sec.colour] : '#7689A0' }}
                 >
                   {sec ? formatTime(sec.ms).replace(/^0:/, '') : '--.---'}
                 </span>
@@ -186,10 +186,10 @@ function TimingTower() {
 
         {/* The lap just completed, coloured like a sector: purple session
             best, green personal best, yellow otherwise. */}
-        <div className="px-3 py-3 flex-1 min-h-[56px] flex items-center justify-center">
+        <div className="px-3 py-2 flex-1 min-h-[44px] flex items-center justify-center">
           <span
             className="font-telemetry text-[28px] font-bold tabular-nums leading-none"
-            style={{ color: lastLap ? SECTOR_COLOURS[lastLap.colour] : '#5F7183' }}
+            style={{ color: lastLap ? SECTOR_COLOURS[lastLap.colour] : '#7689A0' }}
           >
             {lastLap ? formatTime(lastLap.ms) : '--:--.---'}
           </span>

@@ -22,13 +22,13 @@ export default function ZoomRangeBar({ total, zoomRange, onZoomChange }: Props) 
     return Math.max(0, Math.min(total, ((clientX - rect.left) / rect.width) * total));
   };
 
-  const onMouseDown = (e: React.MouseEvent, which: 'left' | 'right' | 'mid') => {
+  const startDrag = (e: React.PointerEvent, which: 'left' | 'right' | 'mid') => {
     e.preventDefault();
     e.stopPropagation();
     dragging.current = which;
     dragStart.current = { x: e.clientX, zoomRange: [...zoomRange] as [number, number] };
 
-    const onMove = (ev: MouseEvent) => {
+    const onMove = (ev: PointerEvent) => {
       if (!dragging.current) return;
       const [ds, de] = dragStart.current.zoomRange;
       const span = de - ds;
@@ -52,11 +52,13 @@ export default function ZoomRangeBar({ total, zoomRange, onZoomChange }: Props) 
     };
     const onUp = () => {
       dragging.current = null;
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
     };
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
   };
 
   const handleTrackClick = (e: React.MouseEvent) => {
@@ -74,25 +76,25 @@ export default function ZoomRangeBar({ total, zoomRange, onZoomChange }: Props) 
     <div className="shrink-0 px-1 py-1.5">
       <div
         ref={trackRef}
-        className="relative h-3 rounded-full bg-motorsport-surface cursor-pointer select-none"
+        className="relative h-3 bg-motorsport-dark cursor-pointer select-none touch-none"
         onClick={handleTrackClick}
       >
         <div
-          className={`absolute inset-y-0 rounded-full ${isFullRange ? 'bg-motorsport-border' : 'bg-motorsport-blue/40'}`}
+          className={`absolute inset-y-0 ${isFullRange ? 'bg-motorsport-surface-2' : 'bg-motorsport-border-strong cursor-grab active:cursor-grabbing'}`}
           style={{ left: `${leftPct}%`, right: `${100 - rightPct}%` }}
-          onMouseDown={isFullRange ? undefined : (e) => onMouseDown(e, 'mid')}
+          onPointerDown={isFullRange ? undefined : (e) => startDrag(e, 'mid')}
           onClick={(e) => e.stopPropagation()}
         />
         <div
-          className="absolute top-1/2 -translate-y-1/2 w-3 h-3 rounded-full bg-motorsport-blue border-2 border-motorsport-charcoal cursor-ew-resize shadow-sm"
-          style={{ left: `calc(${leftPct}% - 6px)` }}
-          onMouseDown={(e) => onMouseDown(e, 'left')}
+          className="absolute -inset-y-1 w-1.5 bg-motorsport-muted hover:bg-motorsport-text cursor-ew-resize transition-colors before:absolute before:-inset-x-2 before:inset-y-0 before:content-['']"
+          style={{ left: `calc(${leftPct}% - 3px)` }}
+          onPointerDown={(e) => startDrag(e, 'left')}
           onClick={(e) => e.stopPropagation()}
         />
         <div
-          className="absolute top-1/2 -translate-y-1/2 w-3 h-3 rounded-full bg-motorsport-blue border-2 border-motorsport-charcoal cursor-ew-resize shadow-sm"
-          style={{ left: `calc(${rightPct}% - 6px)` }}
-          onMouseDown={(e) => onMouseDown(e, 'right')}
+          className="absolute -inset-y-1 w-1.5 bg-motorsport-muted hover:bg-motorsport-text cursor-ew-resize transition-colors before:absolute before:-inset-x-2 before:inset-y-0 before:content-['']"
+          style={{ left: `calc(${rightPct}% - 3px)` }}
+          onPointerDown={(e) => startDrag(e, 'right')}
           onClick={(e) => e.stopPropagation()}
         />
       </div>

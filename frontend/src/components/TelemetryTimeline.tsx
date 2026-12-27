@@ -1,4 +1,5 @@
 import { memo, useEffect, useRef } from 'react';
+import { useSettings, speedValue } from '@/stores/settingsStore';
 import { useTelemetryStore, getFrameHistory } from '@/stores/telemetryStore';
 
 interface DataPoint {
@@ -11,13 +12,14 @@ interface DataPoint {
 }
 
 const CHANNELS = [
-  { key: 'speed'    as const, label: 'SPEED',    color: '#00D4FF', min: 0,  max: 350, scale: 0.25, offset: 0.00 },
+  { key: 'speed'    as const, label: 'SPEED',    color: '#60A5FA', min: 0,  max: 350, scale: 0.25, offset: 0.00 },
   { key: 'throttle' as const, label: 'THROTTLE', color: '#00E85A', min: 0,  max: 100, scale: 0.17, offset: 0.28 },
   { key: 'brake'    as const, label: 'BRAKE',    color: '#FF2044', min: 0,  max: 100, scale: 0.17, offset: 0.28 },
-  { key: 'gear'     as const, label: 'GEAR',     color: '#FFD000', min: 0,  max: 9,   scale: 0.15, offset: 0.50 },
-  { key: 'steer'    as const, label: 'STEER',    color: '#8855FF', min: -1, max: 1,   scale: 0.13, offset: 0.70 },
+  { key: 'gear'     as const, label: 'GEAR',     color: '#FB923C', min: 0,  max: 9,   scale: 0.15, offset: 0.50 },
+  { key: 'steer'    as const, label: 'STEER',    color: '#22D3EE', min: -1, max: 1,   scale: 0.13, offset: 0.70 },
 ];
 
+const MIN_TICK_WIDTH = 72;
 const DIVIDERS = [0.27, 0.49, 0.69];
 const PAD = { top: 10, right: 92, bottom: 28, left: 48 };
 const LABEL_FONT = '600 12px "Barlow Condensed", sans-serif';
@@ -120,7 +122,7 @@ function draw(canvas: HTMLCanvasElement, data: DataPoint[]) {
     const row = labelRows.get(ch.offset) ?? 0;
     labelRows.set(ch.offset, row + 1);
     ctx.fillStyle = ch.color;
-    ctx.fillText(ch.label, PAD.left + gW + 8, PAD.top + gH * ch.offset + 14 + row * 16);
+    ctx.fillText(ch.label, PAD.left + gW + 8, PAD.top + gH * ch.offset + 12 + row * 13);
   });
 
   if (data.length < 2) {
@@ -174,7 +176,7 @@ function draw(canvas: HTMLCanvasElement, data: DataPoint[]) {
   ctx.font         = AXIS_FONT;
   ctx.textAlign    = 'center';
   ctx.textBaseline = 'alphabetic';
-  const ticks = 6;
+  const ticks = Math.max(1, Math.min(6, Math.floor(gW / MIN_TICK_WIDTH)));
   for (let i = 0; i <= ticks; i++) {
     const dist = xMin + (i / ticks) * xRange;
     const x    = PAD.left + (i / ticks) * gW;
@@ -185,10 +187,11 @@ function draw(canvas: HTMLCanvasElement, data: DataPoint[]) {
   ctx.textAlign    = 'right';
   ctx.textBaseline = 'middle';
   ctx.fillStyle    = AXIS_TEXT;
+  const unit = useSettings.getState().speedUnit;
   for (const v of [0, 175, 350]) {
     const norm = (v - 0) / 350;
     const y = PAD.top + CHANNELS[0].offset * gH + CHANNELS[0].scale * gH * (1 - norm);
-    ctx.fillText(String(v), PAD.left - 8, y);
+    ctx.fillText(speedValue(v, unit).toFixed(0), PAD.left - 8, y);
   }
 }
 

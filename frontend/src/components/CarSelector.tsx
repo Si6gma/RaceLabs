@@ -145,7 +145,9 @@ function Option({
     <li
       role="option"
       aria-selected={selected}
+      tabIndex={0}
       onClick={onPick}
+      onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onPick(); } }}
       className={`flex items-center gap-2.5 px-3 h-9 cursor-pointer border-l-2 transition-colors ${
         selected ? 'border-motorsport-orange bg-motorsport-orange/[0.08]' : 'border-transparent hover:bg-motorsport-surface'
       }`}

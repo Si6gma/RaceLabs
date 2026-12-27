@@ -11,7 +11,6 @@ export default function ReplayBar() {
   const { session, laps, offsets, playing, speed, t, play, pause, seek, setSpeed, stop, tick } = useReplay();
   const [hover, setHover] = useState<{ lap: number; x: number } | null>(null);
   const trackRef = useRef<HTMLDivElement>(null);
-  const dragging = useRef(false);
 
   // Drive playback from animation frames while this bar is mounted.
   useEffect(() => {
@@ -40,7 +39,7 @@ export default function ReplayBar() {
   const hovered = hover ? laps[hover.lap] : null;
 
   return (
-    <div className="telemetry-panel h-12 flex items-center gap-3 px-3 shrink-0 border-t-2 border-t-motorsport-purple">
+    <div className="telemetry-panel min-h-[48px] py-1.5 lg:py-0 flex flex-wrap lg:flex-nowrap items-center gap-3 px-3 shrink-0 border-t-2 border-t-motorsport-purple">
       <button onClick={playing ? pause : play} className="w-8 h-8 flex items-center justify-center border border-motorsport-border-strong text-motorsport-text hover:border-motorsport-orange transition-colors" title={playing ? 'Pause' : 'Play'}>
         {playing ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
       </button>
@@ -67,17 +66,16 @@ export default function ReplayBar() {
       {/* Scrubber: one slice per lap, hover for its times */}
       <div
         ref={trackRef}
-        className="relative flex-1 h-7 flex cursor-pointer select-none"
-        onMouseDown={e => { dragging.current = true; seek(timeAt(e.clientX)); }}
-        onMouseMove={e => {
+        className="relative order-last lg:order-none basis-full lg:basis-0 flex-1 h-7 flex cursor-pointer select-none touch-none"
+        onPointerDown={e => { if (e.button !== 0) return; e.currentTarget.setPointerCapture(e.pointerId); seek(timeAt(e.clientX)); }}
+        onPointerMove={e => {
           const time = timeAt(e.clientX);
           const idx = Math.max(0, offsets.findIndex((o, i) => time >= o && time < (offsets[i + 1] ?? Infinity)));
           const rect = trackRef.current?.getBoundingClientRect();
           setHover({ lap: idx, x: rect ? e.clientX - rect.left : 0 });
-          if (dragging.current) seek(time);
+          if (e.currentTarget.hasPointerCapture(e.pointerId)) seek(time);
         }}
-        onMouseUp={() => { dragging.current = false; }}
-        onMouseLeave={() => { dragging.current = false; setHover(null); }}
+        onPointerLeave={() => setHover(null)}
       >
         {laps.map((l, i) => (
           <div
@@ -107,7 +105,7 @@ export default function ReplayBar() {
         )}
       </div>
 
-      <span className="text-[13px] font-bold tracking-wide text-motorsport-text truncate max-w-[220px]">{session.name}</span>
+      <span className="text-[13px] font-bold tracking-wide text-motorsport-text truncate max-w-[220px] ml-auto lg:ml-0">{session.name}</span>
       <button onClick={stop} className="w-8 h-8 flex items-center justify-center text-motorsport-muted hover:text-motorsport-red transition-colors" title="Back to live">
         <X className="w-4 h-4" />
       </button>

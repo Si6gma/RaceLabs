@@ -9,9 +9,9 @@ interface LightsState {
   testing: boolean;
 }
 
-// Header control for the room lamps: on/off, and a master brightness that
-// scales every effect. Hidden when the backend has no Home Assistant token.
-// Every control is always laid out so toggling never shifts the header.
+// Config control for the room lamps: on/off, and a master brightness that
+// scales every effect. Says so when the backend has no Home Assistant token.
+// Every control is always laid out so toggling never shifts the row.
 export default function LightsControl() {
   const [state, setState] = useState<LightsState | null>(null);
   const [denied, setDenied] = useState(false);
@@ -30,7 +30,10 @@ export default function LightsControl() {
     return () => window.clearInterval(id);
   }, [testing]);
 
-  if (!state?.configured) return null;
+  if (!state) return null;
+  if (!state.configured) {
+    return <span className="text-[13px] font-semibold text-motorsport-muted">Not set up. Add HA_TOKEN to .env.lights on the server.</span>;
+  }
 
   // A refused write (no control key) must not be mistaken for a new state:
   // put the real state back and say why for a moment.
@@ -68,7 +71,7 @@ export default function LightsControl() {
   const off = !state.enabled;
 
   return (
-    <div className="flex items-center h-full border-r border-motorsport-border">
+    <div className="flex items-center h-8 self-start border border-motorsport-border">
       <button
         onClick={toggle}
         title={state.enabled ? 'Race lights on' : 'Race lights off'}

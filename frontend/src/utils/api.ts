@@ -1,3 +1,5 @@
+export const API_URL = import.meta.env.VITE_API_URL || '';
+
 // Writes to the backend carry the control key when one has been set on this
 // browser. The key lives in localStorage; the backend decides whether it is
 // required (GET /api/access).

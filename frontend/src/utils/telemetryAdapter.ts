@@ -1,4 +1,4 @@
-import type { TelemetrySample } from '@/types/telemetry';
+import type { ImportedLap, TelemetrySample } from '@/types/telemetry';
 
 /**
  * Unified flat telemetry point format.
@@ -45,4 +45,19 @@ export function normalizeImportedSamples(samples: TelemetrySample[]): TelemetryP
     sector: s.sector ?? 0,
     cumulative_distance: s.cumulative_distance ?? 0,
   }));
+}
+
+/**
+ * Resampled laps carry no sector, so read it off the lap clock: 0, 1 or 2 like the game's
+ * counter. Laps without sector times (CSV imports) stay in sector 0.
+ */
+export function withSectors(
+  samples: Omit<TelemetryPoint, 'sector'>[], { sector1_ms, sector2_ms }: Pick<ImportedLap, 'sector1_ms' | 'sector2_ms'>,
+): TelemetryPoint[] {
+  const s1End = sector1_ms || Infinity;
+  const s2End = sector2_ms ? s1End + sector2_ms : Infinity;
+  return samples.map(s => {
+    const ms = (s.lap_time ?? 0) * 1000;
+    return { ...s, sector: ms >= s2End ? 2 : ms >= s1End ? 1 : 0 };
+  });
 }

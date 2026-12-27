@@ -21,11 +21,11 @@ export default {
           green:    '#00E85A',
           red:      '#FF2044',
           yellow:   '#FFD000',
-          purple:   '#8855FF',
+          purple:   '#B388FF',
           blue:     '#1166FF',
           text:     '#E8EEF4',
           muted:    '#9AACBE',
-          dim:      '#5F7183',
+          dim:      '#7689A0',
         },
         eng: {
           green:  '#00E85A',

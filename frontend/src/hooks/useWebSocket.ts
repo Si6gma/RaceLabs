@@ -114,7 +114,7 @@ export function useWebSocket() {
       setConnecting(false);
       reconnectTimeoutRef.current = setTimeout(connect, 3000);
     }
-  }, [setConnected, setConnecting, setCurrentFrame, setSession, setReplayMode]);
+  }, [setConnected, setConnecting, setSession, setReplayMode, startFlushLoop, stopFlushLoop]);
 
   const disconnect = useCallback(() => {
     if (reconnectTimeoutRef.current) {
@@ -122,6 +122,8 @@ export function useWebSocket() {
     }
     stopFlushLoop();
     pendingFrameRef.current = null;
+    // Closed on purpose: its onclose would reconnect and tear down whatever replaced it.
+    if (wsRef.current) wsRef.current.onclose = null;
     wsRef.current?.close();
     wsRef.current = null;
     setConnected(false);

@@ -19,13 +19,13 @@ const STATUS_STYLE: Record<GameStatus, { border: string; color: string; dashed: 
   on_track: { border: '#00E85A', color: '#00E85A', dashed: false, label: 'Live' },
   garage:   { border: '#FF7A1A', color: '#FF7A1A', dashed: false, label: 'Garage' },
   no_game:  { border: '#2A3745', color: '#9AACBE', dashed: true,  label: 'No signal' },
-  offline:  { border: '#2A3745', color: '#5F7183', dashed: true,  label: 'Offline' },
+  offline:  { border: '#2A3745', color: '#7689A0', dashed: true,  label: 'Offline' },
 };
 
 function StatusBox({ border, color, dashed, children }: { border: string; color: string; dashed: boolean; children: React.ReactNode }) {
   return (
     <div
-      className="flex items-center gap-3 h-8 px-3 border-2 transition-colors whitespace-nowrap"
+      className="flex items-center gap-3 h-8 px-3 border-2 min-w-0 transition-colors whitespace-nowrap"
       style={{ borderColor: border, borderStyle: dashed ? 'dashed' : 'solid', backgroundColor: dashed ? 'transparent' : `${border}1F`, color }}
     >
       {children}
@@ -54,7 +54,7 @@ function SessionStatusBox({ track, sessionType }: { track?: string; sessionType?
   const s = STATUS_STYLE[gameStatus];
   return (
     <StatusBox border={s.border} color={s.color} dashed={s.dashed}>
-      {track && <span className="text-[16px] font-bold tracking-wide text-motorsport-text leading-none">{track}</span>}
+      {track && <span title={track} className="truncate text-[16px] font-bold tracking-wide text-motorsport-text leading-tight">{track}</span>}
       {track && sessionType && (
         <span className="text-[12px] font-bold tracking-wide uppercase text-motorsport-muted leading-none">{sessionType}</span>
       )}
@@ -86,7 +86,7 @@ function RaceControlBox() {
   const state = raceControl(safetyCar, fiaFlag);
   if (!state) {
     return (
-      <StatusBox border="#2A3745" color="#5F7183" dashed>
+      <StatusBox border="#2A3745" color="#7689A0" dashed>
         <span className="text-[12px] font-bold tracking-wide uppercase leading-none">Track clear</span>
       </StatusBox>
     );
@@ -149,17 +149,17 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   const recordedLaps = session?.recorded_laps ?? 0;
 
   return (
-    <div className="h-screen flex flex-col bg-motorsport-black overflow-hidden">
-      <header className="h-12 bg-motorsport-charcoal border-b border-motorsport-border grid grid-cols-[1fr_auto_1fr] items-center px-4 shrink-0">
-        <div className="flex items-center gap-6 min-w-0">
+    <div className="h-dvh flex flex-col bg-motorsport-black overflow-hidden">
+      <header className="bg-motorsport-charcoal border-b border-motorsport-border flex flex-wrap items-center gap-2 px-3 py-2 shrink-0 lg:h-12 lg:py-0 lg:px-4 lg:gap-y-0 lg:grid lg:grid-cols-[1fr_auto_1fr] lg:gap-x-3">
+        <div className="contents lg:flex lg:items-center lg:gap-6 lg:min-w-0">
         {/* Wordmark: the mark plus the name, and a way home */}
         <NavLink to="/" className="flex items-center gap-2 shrink-0 group" title="Live">
           <img src="/logo.svg" alt="" className="w-6 h-6" />
-          <span className="text-[19px] font-bold tracking-wide text-motorsport-text leading-none group-hover:text-motorsport-orange transition-colors">
+          <span className="hidden sm:inline text-[19px] font-bold tracking-wide text-motorsport-text leading-none group-hover:text-motorsport-orange transition-colors">
             Race<span className="font-medium text-motorsport-muted group-hover:text-motorsport-orange transition-colors">Labs</span>
           </span>
         </NavLink>
-        <nav className="flex items-stretch h-full shrink-0">
+        <nav className="flex items-stretch h-8 lg:h-full shrink-0">
           {NAV.map(item => (
             <NavLink
               key={item.path}
@@ -189,7 +189,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
         <RaceControlBoxMemo />
 
         {/* Right: the session's fastest lap, then the recording switch */}
-        <div className="flex items-center justify-end gap-2 min-w-0">
+        <div className="flex items-center justify-end gap-2 min-w-0 ml-auto">
         <SessionBestBoxMemo />
         <div className="flex items-center h-8 border border-motorsport-border shrink-0">
           {replayMode && (

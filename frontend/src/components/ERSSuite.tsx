@@ -10,6 +10,8 @@ const ERS_MODES: Record<number, { label: string; color: string }> = {
   3: { label: 'Overtake', color: '#FF2044' },
 };
 
+const NO_DATA = '#7689A0';
+
 function Stat({ label, value, color }: { label: string; value: string; color: string }) {
   return (
     <div className="flex flex-col gap-1.5">
@@ -20,7 +22,8 @@ function Stat({ label, value, color }: { label: string; value: string; color: st
 }
 
 function ERSSuite() {
-  const s = useTelemetryStore(sv => sv.currentFrame?.status);
+  // Recordings hold no ERS data, so a replay has none to show
+  const s = useTelemetryStore(sv => (sv.replayMode ? undefined : sv.currentFrame?.status));
   const drs = useTelemetryStore(sv => sv.currentFrame?.telemetry?.drs);
   const drsActive  = drs === 1;
   const drsAllowed = s?.drs_allowed === 1;
@@ -40,7 +43,7 @@ function ERSSuite() {
     : null;
 
   const mode = ERS_MODES[deployMode] ?? ERS_MODES[0];
-  const storeColor = storePct < 20 ? '#FF2044' : storePct < 50 ? '#FFD000' : '#E8EEF4';
+  const storeColor = !s ? NO_DATA : storePct < 20 ? '#FF2044' : storePct < 50 ? '#FFD000' : '#E8EEF4';
 
   return (
     <div className="telemetry-panel flex flex-col overflow-hidden px-3 py-3 gap-3">
@@ -48,25 +51,25 @@ function ERSSuite() {
           available, quiet closed. ERS: outlined in the deploy mode's colour. */}
       <div className="grid grid-cols-2 gap-2">
         <div
-          className="h-11 flex items-center justify-center border-2 text-[15px] font-bold tracking-wide uppercase transition-colors"
+          className="h-10 flex items-center justify-center border-2 text-[15px] font-bold tracking-wide uppercase transition-colors"
           style={{
             borderStyle:     drsAllowed && !drsActive ? 'dashed' : 'solid',
             borderColor:     drsActive || drsAllowed ? '#00E85A' : '#2A3745',
             backgroundColor: drsActive ? '#00E85A1F' : 'transparent',
-            color:           drsActive || drsAllowed ? '#00E85A' : '#5F7183',
+            color:           drsActive || drsAllowed ? '#00E85A' : '#7689A0',
           }}
         >
-          {drsActive ? 'DRS open' : drsAllowed ? 'DRS ready' : 'DRS closed'}
+          {drsActive ? 'DRS open' : !s ? 'DRS' : drsAllowed ? 'DRS ready' : 'DRS closed'}
         </div>
         <div
-          className="h-11 flex items-center justify-center border-2 text-[15px] font-bold tracking-wide uppercase transition-colors"
+          className="h-10 flex items-center justify-center border-2 text-[15px] font-bold tracking-wide uppercase transition-colors"
           style={{
             borderColor:     deployMode > 0 ? mode.color : '#2A3745',
             backgroundColor: deployMode > 0 ? `${mode.color}1F` : 'transparent',
-            color:           deployMode > 0 ? mode.color : '#5F7183',
+            color:           deployMode > 0 ? mode.color : '#7689A0',
           }}
         >
-          ERS {mode.label}
+          {s ? `ERS ${mode.label}` : 'ERS'}
         </div>
       </div>
 
@@ -75,7 +78,7 @@ function ERSSuite() {
         <div className="flex items-center justify-between">
           <span className="eng-label">Store</span>
           <span className="font-telemetry text-[22px] font-bold tabular-nums leading-none" style={{ color: storeColor }}>
-            {storePct.toFixed(0)}%
+            {s ? `${storePct.toFixed(0)}%` : '--'}
           </span>
         </div>
         <div className="eng-bar-track">
@@ -83,15 +86,15 @@ function ERSSuite() {
         </div>
       </div>
       <div className="grid grid-cols-3 gap-x-2 gap-y-3">
-        <Stat label="Deployed" value={`${deployedPct.toFixed(0)}%`} color="#E8EEF4" />
-        <Stat label="Harvest"  value={`${harvestPct.toFixed(0)}%`}  color="#E8EEF4" />
+        <Stat label="Deployed" value={s ? `${deployedPct.toFixed(0)}%` : '--'} color={s ? '#E8EEF4' : NO_DATA} />
+        <Stat label="Harvest"  value={s ? `${harvestPct.toFixed(0)}%` : '--'} color={s ? '#E8EEF4' : NO_DATA} />
         <Stat
           label="Efficiency"
           value={efficiency != null ? `${efficiency.toFixed(0)}%` : '--'}
-          color={efficiency != null ? (efficiency > 70 ? '#00E85A' : '#FFD000') : '#5F7183'}
+          color={efficiency != null ? (efficiency > 70 ? '#00E85A' : '#FFD000') : '#7689A0'}
         />
-        <Stat label="MGU-K" value={`${(harvestedMguk / 1000).toFixed(0)} kJ`} color="#9AACBE" />
-        <Stat label="MGU-H" value={`${(harvestedMguh / 1000).toFixed(0)} kJ`} color="#9AACBE" />
+        <Stat label="MGU-K" value={s ? `${(harvestedMguk / 1000).toFixed(0)} kJ` : '--'} color="#9AACBE" />
+        <Stat label="MGU-H" value={s ? `${(harvestedMguh / 1000).toFixed(0)} kJ` : '--'} color="#9AACBE" />
       </div>
     </div>
   );

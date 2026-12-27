@@ -31,13 +31,13 @@ export default function SetupConfig() {
   };
 
   return (
-    <div className="h-full flex gap-px p-px overflow-hidden bg-motorsport-border">
+    <div className="h-full flex flex-col lg:flex-row gap-px p-px overflow-y-auto lg:overflow-hidden bg-motorsport-border">
       {/* ── Left: who may press the buttons, and whether the backend is there ── */}
-      <div className="w-[380px] shrink-0 flex flex-col gap-px min-h-0">
+      <div className="lg:w-[380px] shrink-0 flex flex-col gap-px lg:min-h-0 lg:overflow-y-auto">
         <div className="telemetry-panel p-4 flex flex-col gap-4">
           <div className="flex items-baseline justify-between">
             <span className="text-[16px] font-bold tracking-wide text-motorsport-text">Access</span>
-            <span className="text-[12px] font-semibold" style={{ color: protectedServer == null ? '#5F7183' : protectedServer ? '#00E85A' : '#FFD000' }}>
+            <span className="text-[12px] font-semibold" style={{ color: protectedServer == null ? '#7689A0' : protectedServer ? '#00E85A' : '#FFD000' }}>
               {protectedServer == null ? 'checking' : protectedServer ? 'server asks for a key' : 'server is open'}
             </span>
           </div>
@@ -69,23 +69,21 @@ export default function SetupConfig() {
         <div className="telemetry-panel p-4 flex flex-col gap-3">
           <span className="text-[16px] font-bold tracking-wide text-motorsport-text">Room lights</span>
           <p className="text-[13px] text-motorsport-muted leading-relaxed">
-            The lamps follow the race: lights out, flags, safety car. Brightness scales every effect; Test cycles the phases.
+            The lamps follow the race: lights out, flags, safety car. Brightness applies to every effect, and Test runs through them all.
           </p>
-          <div className="flex items-center h-8 border border-motorsport-border self-start">
-            <LightsControl />
-          </div>
+          <LightsControl />
         </div>
 
-        <div className="telemetry-panel p-4 flex flex-col gap-3">
+        <div className="telemetry-panel p-4 flex flex-col gap-3 lg:flex-1">
           <span className="text-[16px] font-bold tracking-wide text-motorsport-text">Connection</span>
           <Row label="Backend" value={backendUp == null ? 'checking' : backendUp ? 'reachable' : 'unreachable'} color={backendUp == null ? '#9AACBE' : backendUp ? '#00E85A' : '#FF2044'} />
           <Row label="Game telemetry" value="UDP port 20777 on the server" />
-          <Row label="Format" value="F1 23 / F1 24, 2023 packet layout" />
+          <Row label="Format" value="F1 23, UDP format 2023" />
         </div>
       </div>
 
       {/* ── Right: how things read on this browser ── */}
-      <div className="flex-1 min-w-0 telemetry-panel flex flex-col min-h-0 overflow-y-auto">
+      <div className="lg:flex-1 min-w-0 telemetry-panel flex flex-col lg:min-h-0 shrink-0 lg:shrink lg:overflow-y-auto">
         <div className="px-4 py-3 border-b border-motorsport-border flex items-baseline justify-between">
           <span className="text-[16px] font-bold tracking-wide text-motorsport-text">Display</span>
           <span className="text-[12px] text-motorsport-muted font-semibold">saved on this browser</span>
@@ -147,7 +145,7 @@ function Choice<T extends string | number | boolean>({
   label: string; help: string; value: T; options: [T, string][]; onChange: (v: T) => void;
 }) {
   return (
-    <div className="flex items-center gap-4 px-4 h-14">
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-2.5">
       <div className="flex flex-col gap-1 w-[220px] shrink-0">
         <span className="text-[14px] font-bold tracking-wide text-motorsport-text">{label}</span>
         <span className="text-[12px] text-motorsport-muted">{help}</span>
@@ -157,6 +155,7 @@ function Choice<T extends string | number | boolean>({
           <button
             key={String(v)}
             onClick={() => onChange(v)}
+            aria-pressed={v === value}
             className={`px-3 h-8 text-[12px] font-bold tracking-wide uppercase border-r last:border-r-0 border-motorsport-border transition-colors ${
               v === value ? 'bg-motorsport-orange/15 text-motorsport-orange' : 'text-motorsport-muted hover:text-motorsport-text'
             }`}

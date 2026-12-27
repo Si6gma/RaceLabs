@@ -2,7 +2,15 @@ import struct
 import unittest
 
 from app.decoder import F1Decoder
-from app.race_lights import AMBER, GREEN, PURPLE, RACELABS_ORANGE, RED, YELLOW, RaceLights
+from app.race_lights import (
+    AMBER,
+    GREEN,
+    PURPLE,
+    RACELABS_ORANGE,
+    RED,
+    YELLOW,
+    RaceLights,
+)
 
 PLAYER = 3
 
@@ -26,7 +34,7 @@ class DecoderTest(unittest.TestCase):
         self.d = F1Decoder()
 
     def decode(self, data):
-        return self.d.frame_to_dict(self.d.decode_packet(data))
+        return self.d.decode_packet(data)
 
     def test_fastest_lap(self):
         f = self.decode(event_packet("FTLP", struct.pack("<Bf", PLAYER, 81.5)))
@@ -50,6 +58,21 @@ class DecoderTest(unittest.TestCase):
         session[49] = 38                    # inside the marshal zones, not the status
         session[124] = 2
         self.assertEqual(self.decode(header(1) + bytes(session))["session"]["safety_car_status"], 2)
+
+    def test_damage_fields_follow_the_brake_damage(self):
+        car = struct.pack("<4f26B", 10.0, 20.0, 30.0, 40.0, *range(1, 27))
+        damage = self.decode(header(10) + car * 22)["damage"]
+        self.assertEqual(damage, {
+            "tyres_wear": [10.0, 20.0, 30.0, 40.0], "tyres_damage": [1, 2, 3, 4],
+            # 5 to 8 are the brakes, 15 and 16 the DRS and ERS faults.
+            "front_left_wing_damage": 9, "front_right_wing_damage": 10, "rear_wing_damage": 11,
+            "floor_damage": 12, "diffuser_damage": 13, "sidepod_damage": 14,
+            "gear_box_damage": 17, "engine_damage": 18,
+        })
+
+    def test_a_truncated_packet_is_dropped(self):
+        self.assertIsNone(self.decode(car_status_packet(0)[:-1]))
+        self.assertIsNone(self.decode(b"\0" * 10))
 
     def test_player_fia_flag(self):
         self.assertEqual(self.decode(car_status_packet(3))["status"]["fia_flags"], 3)

@@ -1,10 +1,8 @@
-"""
-WebSocket telemetry broadcaster
-Manages client connections and streams telemetry data
-"""
+"""Tracks WebSocket clients and broadcasts telemetry to them as MessagePack."""
 import asyncio
 import logging
-from typing import Set, Dict, Any, Optional
+from typing import Any, Dict, Optional, Set
+
 import msgpack
 from fastapi import WebSocket
 
@@ -18,11 +16,7 @@ SEND_TIMEOUT_SECONDS = 1.0
 class ConnectionManager:
     def __init__(self):
         self.active_connections: Set[WebSocket] = set()
-        self.subscriptions: Dict[str, Set[WebSocket]] = {
-            "live": set(),
-            "replay": set(),
-            "session": set(),
-        }
+        self.subscriptions: Dict[str, Set[WebSocket]] = {"live": set()}
         self._closing: Set[asyncio.Task] = set()
         self._lock = asyncio.Lock()
 

@@ -1,6 +1,6 @@
 """
-UDP listener for F1 23/24 telemetry packets
-Uses an asyncio Queue to batch-process packets and avoid task creation overhead.
+UDP listener for telemetry packets. A bounded queue separates receiving from processing, so
+a slow consumer drops packets instead of growing memory.
 """
 import asyncio
 import logging
@@ -24,29 +24,27 @@ class UDPReceiver:
         self._last_count_time = time.time()
         self._queue: asyncio.Queue[bytes] = asyncio.Queue(maxsize=queue_size)
         self._worker_task: Optional[asyncio.Task] = None
-        
+
     class Protocol(asyncio.DatagramProtocol):
         __slots__ = ("queue", "dropped")
-        
+
         def __init__(self, queue: asyncio.Queue):
             self.queue = queue
             self.dropped = 0
-            
+
         def datagram_received(self, data: bytes, addr):
-            # Non-blocking put; drop packets if queue is full (backpressure)
             try:
                 self.queue.put_nowait(data)
             except asyncio.QueueFull:
                 self.dropped += 1
-            
+
         def error_received(self, exc):
             logger.error(f"UDP error: {exc}")
-            
+
         def connection_lost(self, exc):
             logger.info("UDP connection lost")
-    
+
     async def _worker(self, callback: Callable):
-        """Consume packets from queue and process them."""
         queue = self._queue
         while self._running:
             try:
@@ -57,22 +55,21 @@ class UDPReceiver:
                 continue
             except Exception as e:
                 logger.error(f"Packet processing error: {e}")
-            
+
     async def start(self, callback: Callable):
         self._running = True
-        
+
         loop = asyncio.get_event_loop()
         self.transport, self.protocol = await loop.create_datagram_endpoint(
             lambda: self.Protocol(self._queue),
             local_addr=("0.0.0.0", self.port),
             reuse_port=False
         )
-        
-        # Start worker task
+
         self._worker_task = asyncio.create_task(self._worker(callback))
-        
+
         logger.info(f"UDP receiver started on port {self.port}")
-        
+
         while self._running:
             await asyncio.sleep(RATE_LOG_SECONDS)
             now = time.time()
@@ -82,7 +79,7 @@ class UDPReceiver:
                         f"dropped: {self.protocol.dropped})")
             self._packet_count = 0
             self._last_count_time = now
-            
+
     def stop(self):
         self._running = False
         if self._worker_task:

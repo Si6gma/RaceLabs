@@ -1,12 +1,12 @@
-from pydantic_settings import BaseSettings, SettingsConfigDict
 from functools import lru_cache
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
     DATABASE_URL: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/telemetry"
     UDP_PORT: int = 20777
-    WS_PORT: int = 8000
-    APP_NAME: str = "Telemetry Suite"
+    APP_NAME: str = "RaceLabs"
     # Logs every SQL statement, including each recorded sample batch.
     DEBUG: bool = False
     # Room lamps through Home Assistant. Off unless both URL and token are set.

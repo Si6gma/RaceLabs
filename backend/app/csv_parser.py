@@ -1,16 +1,11 @@
-"""
-Streaming CSV parser for telemetry data.
-Supports large files, auto-detection, and incremental processing.
-"""
+"""Validates telemetry CSV files and parses them into typed rows."""
 import csv
 import logging
-from typing import Iterator, Dict, Any, List, Optional, Tuple
-from dataclasses import dataclass
-from io import StringIO
+from dataclasses import dataclass, field
+from typing import Any, Dict, Iterator, List, Optional
 
 logger = logging.getLogger(__name__)
 
-# Expected CSV columns
 REQUIRED_COLUMNS = {
     "carId", "trackId", "trackLength", "lapIndex", "lapNum",
     "binIndex", "world_position_X", "world_position_Y", "world_position_Z",
@@ -27,95 +22,62 @@ OPTIONAL_COLUMNS = {
 ALL_COLUMNS = REQUIRED_COLUMNS | OPTIONAL_COLUMNS
 
 
+TRUE_VALUES = ("1", "true", "yes", "1.0")
+
+
 @dataclass
 class CSVValidationResult:
     valid: bool
-    headers: List[str]
-    missing_required: List[str]
-    unknown_columns: List[str]
+    headers: List[str] = field(default_factory=list)
+    missing_required: List[str] = field(default_factory=list)
+    unknown_columns: List[str] = field(default_factory=list)
     row_count: int = 0
-    sample_rows: List[Dict[str, Any]] = None
-    errors: List[str] = None
-
-    def __post_init__(self):
-        if self.sample_rows is None:
-            self.sample_rows = []
-        if self.errors is None:
-            self.errors = []
+    sample_rows: List[Dict[str, Any]] = field(default_factory=list)
+    errors: List[str] = field(default_factory=list)
 
 
-@dataclass
-class CSVParseStats:
-    total_rows: int = 0
-    valid_rows: int = 0
-    invalid_rows: int = 0
-    laps_detected: int = 0
-    samples_per_second: float = 0.0
-    errors: List[str] = None
-
-    def __post_init__(self):
-        if self.errors is None:
-            self.errors = []
-
-
-def detect_dialect(sample: str) -> Tuple[str, str]:
-    """Detect CSV dialect from sample."""
+def _open_reader(lines: List[str]) -> csv.DictReader:
+    """A reader using the delimiter the first lines suggest, comma when unclear."""
     try:
-        dialect = csv.Sniffer().sniff(sample, delimiters=',;\t')
-        return dialect.delimiter, dialect.quotechar
+        delimiter = csv.Sniffer().sniff("\n".join(lines[:5]), delimiters=",;\t").delimiter
     except csv.Error:
-        return ',', '"'
+        delimiter = ","
+    return csv.DictReader(lines, delimiter=delimiter)
 
 
 def validate_csv_headers(headers: List[str]) -> CSVValidationResult:
-    """Validate CSV headers against expected schema."""
+    """Compare the headers with the expected columns."""
     header_set = set(headers)
     missing_required = list(REQUIRED_COLUMNS - header_set)
-    unknown_columns = list(header_set - ALL_COLUMNS)
-    
-    valid = len(missing_required) == 0
-    
     return CSVValidationResult(
-        valid=valid,
+        valid=not missing_required,
         headers=headers,
         missing_required=missing_required,
-        unknown_columns=unknown_columns,
+        unknown_columns=list(header_set - ALL_COLUMNS),
     )
 
 
 def validate_csv_preview(file_content: str, max_rows: int = 10) -> CSVValidationResult:
-    """Validate CSV file and return preview."""
+    """Check the headers, count the rows and parse the first few."""
     try:
         lines = file_content.splitlines()
         if not lines:
-            return CSVValidationResult(valid=False, headers=[], missing_required=list(REQUIRED_COLUMNS), errors=["Empty file"])
-        
-        delimiter, _ = detect_dialect('\n'.join(lines[:5]))
-        
-        reader = csv.DictReader(lines, delimiter=delimiter)
-        headers = reader.fieldnames or []
-        result = validate_csv_headers(headers)
-        
-        # Read sample rows
-        for i, row in enumerate(reader):
-            if i >= max_rows:
-                break
-            parsed = _parse_row(row, headers)
-            if parsed:
-                result.sample_rows.append(parsed)
-        
-        result.row_count = sum(1 for _ in csv.DictReader(lines, delimiter=delimiter))
+            return CSVValidationResult(valid=False, missing_required=list(REQUIRED_COLUMNS), errors=["Empty file"])
+
+        reader = _open_reader(lines)
+        result = validate_csv_headers(reader.fieldnames or [])
+        for row in reader:
+            if result.row_count < max_rows:
+                parsed = _parse_row(row)
+                if parsed:
+                    result.sample_rows.append(parsed)
+            result.row_count += 1
         return result
-        
     except Exception as e:
         logger.error(f"CSV validation error: {e}")
-        return CSVValidationResult(
-            valid=False, headers=[], missing_required=list(REQUIRED_COLUMNS),
-            errors=[str(e)]
-        )
+        return CSVValidationResult(valid=False, missing_required=list(REQUIRED_COLUMNS), errors=[str(e)])
 
 
-# Pre-built type mapping for fast row parsing
 _NUMERIC_FIELDS = {
     "trackLength": float, "lapIndex": int, "lapNum": int,
     "binIndex": int, "world_position_X": float, "world_position_Y": float,
@@ -127,53 +89,31 @@ _NUMERIC_FIELDS = {
 }
 
 
-def _parse_row(row: Dict[str, str], headers: List[str]) -> Optional[Dict[str, Any]]:
-    """Parse a single CSV row into typed values."""
+def _parse_number(raw: Optional[str], number_type: type) -> Optional[float]:
+    """The value as a number, or None when it is blank, malformed or the -1 "no data" marker."""
+    try:
+        value = number_type(raw)
+    except (ValueError, TypeError):
+        return None
+    return None if value == -1 else value
+
+
+def _parse_flag(raw: Optional[str], default: bool) -> bool:
+    text = (raw or "").strip().lower()
+    return text in TRUE_VALUES if text else default
+
+
+def _parse_row(row: Dict[str, str]) -> Optional[Dict[str, Any]]:
+    """Convert a CSV row to typed values."""
     try:
         result: Dict[str, Any] = {}
-        
-        # String fields
-        val = row.get("carId")
-        if val:
-            result["carId"] = val.strip()
-        val = row.get("trackId")
-        if val:
-            result["trackId"] = val.strip()
-        
-        # Numeric fields — local variable lookup is faster than attribute access
-        nf = _NUMERIC_FIELDS
-        row_get = row.get
-        for field, field_type in nf.items():
-            raw = row_get(field)
-            if raw is not None:
-                raw = raw.strip()
-                if raw:
-                    try:
-                        val = field_type(raw)
-                        if val == -1 or val == -1.0:
-                            result[field] = None
-                        else:
-                            result[field] = val
-                    except (ValueError, TypeError):
-                        result[field] = None
-                    continue
-            result[field] = None
-        
-        # Boolean fields
-        raw = row_get("validBin")
-        if raw is not None:
-            raw = raw.strip().lower()
-            result["validBin"] = raw in ("1", "true", "yes", "1.0") if raw else True
-        else:
-            result["validBin"] = True
-            
-        raw = row_get("lapFlag")
-        if raw is not None:
-            raw = raw.strip().lower()
-            result["lapFlag"] = raw in ("1", "true", "yes", "1.0") if raw else False
-        else:
-            result["lapFlag"] = False
-        
+        for name in ("carId", "trackId"):
+            if row.get(name):
+                result[name] = row[name].strip()
+        for name, number_type in _NUMERIC_FIELDS.items():
+            result[name] = _parse_number(row.get(name), number_type)
+        result["validBin"] = _parse_flag(row.get("validBin"), default=True)
+        result["lapFlag"] = _parse_flag(row.get("lapFlag"), default=False)
         return result
     except Exception as e:
         logger.warning(f"Row parse error: {e}")
@@ -181,60 +121,25 @@ def _parse_row(row: Dict[str, str], headers: List[str]) -> Optional[Dict[str, An
 
 
 def is_row_valid(row: Dict[str, Any]) -> bool:
-    """Check if a row has actual telemetry data (not all -1/garage values)."""
-    # Key fields that must not be None/-1 for the row to be valid
-    key_fields = ["world_position_X", "velocity_X", "throttle", "gear", "rpm"]
-    for field in key_fields:
-        if row.get(field) is not None and row[field] != -1:
-            return True
-    return False
+    """Whether the row has any telemetry; rows logged in the garage are all "no data"."""
+    key_fields = ("world_position_X", "velocity_X", "throttle", "gear", "rpm")
+    return any(row.get(name) is not None for name in key_fields)
 
 
 def stream_csv_rows(file_content: str, chunk_size: int = 1000) -> Iterator[List[Dict[str, Any]]]:
-    """Stream CSV rows in chunks to avoid memory issues.
-    
-    Filters out rows with no actual telemetry data (garage/idle rows with all -1s).
-    """
+    """Yield the parsed rows in chunks, leaving out rows without telemetry."""
     lines = file_content.splitlines()
     if not lines:
         return
-    
-    delimiter, _ = detect_dialect('\n'.join(lines[:5]))
-    reader = csv.DictReader(lines, delimiter=delimiter)
-    headers = reader.fieldnames or []
-    
+
     chunk = []
-    for row in reader:
-        parsed = _parse_row(row, headers)
+    for row in _open_reader(lines):
+        parsed = _parse_row(row)
         if parsed is not None and is_row_valid(parsed):
             chunk.append(parsed)
-        
         if len(chunk) >= chunk_size:
             yield chunk
             chunk = []
-    
+
     if chunk:
         yield chunk
-
-
-def parse_csv_file(file_content: str) -> Tuple[List[Dict[str, Any]], CSVParseStats]:
-    """Parse entire CSV file into memory. Use stream_csv_rows for large files."""
-    stats = CSVParseStats()
-    all_rows = []
-    total_raw_rows = 0
-    
-    for chunk in stream_csv_rows(file_content):
-        all_rows.extend(chunk)
-        stats.valid_rows += len(chunk)
-        total_raw_rows += len(chunk)  # stream_csv_rows yields filtered chunks
-    
-    stats.total_rows = total_raw_rows
-    
-    # Detect laps using lapIndex (more reliable than lapNum)
-    lap_indices = set()
-    for row in all_rows:
-        if row.get("lapIndex") is not None:
-            lap_indices.add(row["lapIndex"])
-    stats.laps_detected = len(lap_indices)
-    
-    return all_rows, stats

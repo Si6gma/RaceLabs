@@ -3,30 +3,16 @@ Learned track geometry: one row per track_id holding sector lines (each only eve
 lowered) and DRS zones (matched by start, grown at both ends).
 """
 from datetime import datetime
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import TrackSectors
-from app.sector_bounds import Zone, merge_drs_zones
+from app.sector_bounds import Zone, merge_bounds, merge_drs_zones
 
-Bounds = Tuple[Optional[float], Optional[float]]
 # Bumped when the DRS learner changes in a way that makes stored zones untrustworthy.
 DRS_ZONES_VERSION = 3
-
-
-def merge_bounds(stored: Bounds, new: Bounds) -> Bounds:
-    """Per sector, the smaller of stored and new; None means unknown and never wins."""
-    return (_smaller(stored[0], new[0]), _smaller(stored[1], new[1]))
-
-
-def _smaller(a: Optional[float], b: Optional[float]) -> Optional[float]:
-    if a is None:
-        return b
-    if b is None:
-        return a
-    return min(a, b)
 
 
 def _row_dict(row: TrackSectors) -> Dict[str, Any]:

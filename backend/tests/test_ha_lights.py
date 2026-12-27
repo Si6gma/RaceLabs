@@ -175,7 +175,8 @@ class ControlTest(unittest.TestCase):
         self.assertFalse(asyncio.run(go()))
 
     def test_settings_survive_a_restart(self):
-        import os, tempfile
+        import os
+        import tempfile
         path = os.path.join(tempfile.mkdtemp(), "lights.json")
         FakeHA(path).configure(enabled=False, brightness=35)
         again = FakeHA(path)

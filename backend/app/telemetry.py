@@ -1,32 +1,54 @@
 """
-Telemetry processing pipeline
-Decodes packets, keeps a short frame buffer and a live session summary, and
-feeds the player's merged state to the live recorder lap by lap.
+Telemetry processing pipeline: decodes packets, keeps a short frame buffer and a live
+session summary, and feeds the player's merged state to the live recorder.
 """
 import asyncio
-import time
 import logging
+import time
 from collections import deque
-from typing import Dict, List, Any, Optional, Deque
 from dataclasses import dataclass, field
+from typing import Any, Callable, Deque, Dict, List, Optional
 
-from app.decoder import F1Decoder, DriverStatus, PitStatus, ResultStatus
+from app.decoder import DriverStatus, F1Decoder, PitStatus, ResultStatus
+from app.live_recorder import TIME_TRIAL_TYPE_ID
 from app.sector_bounds import DrsZoneLearner, SectorBoundaryLearner
 from app.track_sectors_service import TrackSectorsService
 
 logger = logging.getLogger(__name__)
 
-# Keys carrying all-22-car data — kept only on the live WebSocket stream.
+# Keys carrying data for all 22 cars, kept only on the live WebSocket stream.
 _MULTICAR_KEYS = frozenset({
     "motion_all", "lap_all", "telemetry_all", "status_all", "damage_all", "participants",
 })
 # Player-car sub-dicts merged into the latest-state snapshot handed to the recorder.
 _PLAYER_KEYS = ("lap", "telemetry", "motion", "status", "session")
 # Per-car arrays the DRS learner needs together; they arrive in separate packets.
-_DRS_KEYS = ("lap_all", "status_all", "telemetry_all")
+_DRS_KEYS = ("lap_all", "telemetry_all")
 # Learned sector lines are written at most this often per track.
 _SECTOR_SAVE_INTERVAL = 1.0
-TIME_TRIAL_TYPE_ID = 13
+
+TRACK_NAMES = {
+    0: "Melbourne", 1: "Paul Ricard", 2: "Shanghai", 3: "Sakhir", 4: "Catalunya",
+    5: "Monaco", 6: "Montreal", 7: "Silverstone", 8: "Hockenheim", 9: "Hungaroring",
+    10: "Spa", 11: "Monza", 12: "Singapore", 13: "Suzuka", 14: "Abu Dhabi",
+    15: "Texas", 16: "Brazil", 17: "Austria", 18: "Sochi", 19: "Mexico",
+    20: "Baku", 21: "Sakhir Short", 22: "Silverstone Short", 23: "Texas Short",
+    24: "Suzuka Short", 25: "Hanoi", 26: "Zandvoort", 27: "Imola", 28: "Portimao",
+    29: "Jeddah", 30: "Miami", 31: "Las Vegas", 32: "Losail",
+}
+SESSION_TYPE_NAMES = {
+    0: "Unknown", 1: "P1", 2: "P2", 3: "P3", 4: "Short P",
+    5: "Q1", 6: "Q2", 7: "Q3", 8: "Short Q", 9: "One-Shot Q",
+    10: "Race", 11: "Race 2", 12: "Race 3", 13: "Time Trial",
+}
+
+
+def track_name(track_id: int) -> str:
+    return TRACK_NAMES.get(track_id, f"Track_{track_id}")
+
+
+def session_type_name(session_type: int) -> str:
+    return SESSION_TYPE_NAMES.get(session_type, f"Session_{session_type}")
 
 
 def car_sample(lap: Dict[str, Any], tel: Dict[str, Any], motion: Dict[str, Any], status: Dict[str, Any], session_time: float) -> Dict[str, Any]:
@@ -88,7 +110,6 @@ class SessionState:
     track_length: int = 0
     created_at: float = field(default_factory=time.time)
     updated_at: float = field(default_factory=time.time)
-    # Player state tracking
     driver_status: int = DriverStatus.IN_GARAGE
     pit_status: int = PitStatus.NONE
     in_pits: bool = False
@@ -116,7 +137,7 @@ class TelemetryPipeline:
         self._sector_tasks: Dict[int, asyncio.Task] = {}
         self._sector_saved_at: Dict[int, float] = {}
         self._player: Dict[str, Any] = {}
-        self._listeners: List[Any] = []
+        self._listeners: List[Callable[[Dict[str, Any]], None]] = []
         self._lock = asyncio.Lock()
         self._recording = False
 
@@ -126,83 +147,77 @@ class TelemetryPipeline:
     def set_session_factory(self, session_factory):
         self._session_factory = session_factory
 
-    def add_listener(self, callback):
+    def add_listener(self, callback: Callable[[Dict[str, Any]], None]):
+        """Call `callback` with every decoded frame."""
         self._listeners.append(callback)
-
-    def remove_listener(self, callback):
-        if callback in self._listeners:
-            self._listeners.remove(callback)
 
     async def process_packet(self, data: bytes) -> Optional[Dict[str, Any]]:
         frame = self.decoder.decode_packet(data)
         if not frame:
             return None
 
-        frame.timestamp = time.time()
-        frame_dict = self.decoder.frame_to_dict(frame)
-        # Per-car arrays are only for live spectating over the WebSocket. Strip them
-        # before buffering, which is player-focused, to avoid ~22x bloat.
-        lean_dict = {k: v for k, v in frame_dict.items() if k not in _MULTICAR_KEYS}
+        frame["timestamp"] = time.time()
 
         async with self._lock:
-            self.frame_buffer.append(lean_dict)
-            self.current_frame = frame_dict
+            # The buffer follows the player only; per-car arrays would make it about 22 times larger.
+            self.frame_buffer.append({k: v for k, v in frame.items() if k not in _MULTICAR_KEYS})
+            self.current_frame = frame
 
             if self.session_state is None:
                 self.session_state = SessionState(session_id=f"sess_{int(time.time())}")
                 self.session_state.is_active = True
 
-            if frame_dict.get("car_team_ids"):
-                self.session_state.car_team_ids = frame_dict["car_team_ids"]
-            if frame_dict.get("participants"):
-                self.session_state.participants = frame_dict["participants"]
-            if "player_car_index" in frame_dict:
-                self.session_state.player_car_index = frame_dict["player_car_index"]
+            if frame.get("car_team_ids"):
+                self.session_state.car_team_ids = frame["car_team_ids"]
+            if frame.get("participants"):
+                self.session_state.participants = frame["participants"]
+            if "player_car_index" in frame:
+                self.session_state.player_car_index = frame["player_car_index"]
 
             # Re-attach persisted team IDs to every frame so the frontend always has them
-            if self.session_state.car_team_ids and "car_team_ids" not in frame_dict:
-                frame_dict["car_team_ids"] = self.session_state.car_team_ids
+            if self.session_state.car_team_ids and "car_team_ids" not in frame:
+                frame["car_team_ids"] = self.session_state.car_team_ids
 
-            self._player["session_uid"] = frame_dict.get("session_uid")
-            self._track_session_uid(frame_dict.get("session_uid"))
+            self._player["session_uid"] = frame.get("session_uid")
+            self._track_session_uid(frame.get("session_uid"))
             for key in _PLAYER_KEYS:
-                if key in frame_dict:
-                    self._player[key] = frame_dict[key]
+                if key in frame:
+                    self._player[key] = frame[key]
 
-            if "session" in frame_dict:
-                self._update_session(frame_dict["session"])
+            if "session" in frame:
+                self._update_session(frame["session"])
 
-            if "lap" in frame_dict:
-                self._update_lap(frame_dict["lap"])
+            if "lap" in frame:
+                self._update_lap(frame["lap"])
 
-            if "motion_all" in frame_dict:
-                self._multicar["motion_all"] = frame_dict["motion_all"]
+            if "motion_all" in frame:
+                self._multicar["motion_all"] = frame["motion_all"]
 
-            if "lap_all" in frame_dict:
-                self._learn_sectors(frame_dict["lap_all"])
+            if "lap_all" in frame:
+                self._learn_sectors(frame["lap_all"])
                 if self._recording and self.recorder:
-                    self.recorder.on_lap_all(frame_dict["lap_all"], frame_dict.get("session_time", 0.0))
-                    self._feed_ghosts(frame_dict["lap_all"], frame_dict.get("session_time", 0.0))
+                    self.recorder.on_lap_all(frame["lap_all"], frame.get("session_time", 0.0))
+                    self._feed_ghosts(frame["lap_all"], frame.get("session_time", 0.0))
 
             for key in _DRS_KEYS:
-                if key in frame_dict:
-                    self._multicar[key] = frame_dict[key]
+                if key in frame:
+                    self._multicar[key] = frame[key]
                     self._learn_drs()
 
-            event_code = (frame_dict.get("event") or {}).get("code")
+            if "status_all" in frame:
+                self._multicar["status_all"] = frame["status_all"]
+
+            event_code = (frame.get("event") or {}).get("code")
             if event_code and self._recording and self.recorder:
                 self.recorder.on_event(event_code)
 
         for listener in self._listeners:
             try:
-                if asyncio.iscoroutinefunction(listener):
-                    await listener(frame_dict)
-                else:
-                    listener(frame_dict)
+                listener(frame)
             except Exception as e:
                 logger.error(f"Listener error: {e}")
 
-        return frame_dict
+        return frame
 
     def _start_session(self, previous: Optional[SessionState] = None) -> SessionState:
         """Replace the live summary with a fresh one. Track and type fields carry over
@@ -238,9 +253,8 @@ class TelemetryPipeline:
 
     def _update_session(self, s: Dict[str, Any]):
         state = self.session_state
-        new_track = self._track_name(s.get("track_id", -1))
-        new_type = self._session_type_name(s.get("session_type", 0))
-        # Start a fresh summary if track or session type changed
+        new_track = track_name(s.get("track_id", -1))
+        new_type = session_type_name(s.get("session_type", 0))
         if state.track != "Unknown" and state.session_type != "Unknown":
             if new_track != state.track or new_type != state.session_type:
                 state = self._start_session(previous=state)
@@ -374,9 +388,7 @@ class TelemetryPipeline:
     def get_session_summary(self) -> Dict[str, Any]:
         if not self.session_state:
             return {}
-        return self._session_to_dict(self.session_state, active=True)
-
-    def _session_to_dict(self, session: SessionState, active: bool = False) -> Dict[str, Any]:
+        session = self.session_state
         recorded_laps = self.recorder.status()["recorded_laps"] if self.recorder else 0
         return {
             "session_id": session.session_id,
@@ -401,7 +413,7 @@ class TelemetryPipeline:
             "is_active": session.is_active,
             "created_at": session.created_at,
             "updated_at": session.updated_at,
-            "status": "active" if active else "completed",
+            "status": "active",
         }
 
     @property
@@ -417,28 +429,6 @@ class TelemetryPipeline:
         self._recording = False
         if self.recorder:
             self.recorder.stop()
-
-    @staticmethod
-    def _track_name(track_id: int) -> str:
-        tracks = {
-            0: "Melbourne", 1: "Paul Ricard", 2: "Shanghai", 3: "Sakhir", 4: "Catalunya",
-            5: "Monaco", 6: "Montreal", 7: "Silverstone", 8: "Hockenheim", 9: "Hungaroring",
-            10: "Spa", 11: "Monza", 12: "Singapore", 13: "Suzuka", 14: "Abu Dhabi",
-            15: "Texas", 16: "Brazil", 17: "Austria", 18: "Sochi", 19: "Mexico",
-            20: "Baku", 21: "Sakhir Short", 22: "Silverstone Short", 23: "Texas Short",
-            24: "Suzuka Short", 25: "Hanoi", 26: "Zandvoort", 27: "Imola", 28: "Portimao",
-            29: "Jeddah", 30: "Miami", 31: "Las Vegas", 32: "Losail",
-        }
-        return tracks.get(track_id, f"Track_{track_id}")
-
-    @staticmethod
-    def _session_type_name(session_type: int) -> str:
-        types = {
-            0: "Unknown", 1: "P1", 2: "P2", 3: "P3", 4: "Short P",
-            5: "Q1", 6: "Q2", 7: "Q3", 8: "Short Q", 9: "One-Shot Q",
-            10: "Race", 11: "Race 2", 12: "Race 3", 13: "Time Trial",
-        }
-        return types.get(session_type, f"Session_{session_type}")
 
 
 pipeline = TelemetryPipeline()

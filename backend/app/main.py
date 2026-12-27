@@ -1,30 +1,39 @@
-"""
-Telemetry Suite - Main FastAPI Application
-"""
+"""FastAPI application: REST and WebSocket endpoints, and startup of the telemetry pipeline."""
 import asyncio
 import hmac
-import logging
 import json
+import logging
 import uuid
 from contextlib import asynccontextmanager
-from typing import Annotated, Dict, Any, List, Optional
+from typing import Annotated, Any, Dict, List, Optional
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, UploadFile, File, Form, Depends, Query, Request
+from fastapi import (
+    Depends,
+    FastAPI,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    Request,
+    UploadFile,
+    WebSocket,
+    WebSocketDisconnect,
+)
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import PlainTextResponse, JSONResponse
+from fastapi.responses import JSONResponse, PlainTextResponse
 from pydantic import AfterValidator, BaseModel, Field
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
-from app.database import init_db, get_db, async_session
-from app.websocket import manager
-from app.telemetry import pipeline
-from app.live_recorder import LiveRecorder
-from app.udp_receiver import receiver
-from app.ha_lights import HALights
 from app.csv_import_service import CSVImportService
+from app.database import async_session, get_db, init_db
+from app.ha_lights import HALights
+from app.live_recorder import LiveRecorder
+from app.telemetry import pipeline
 from app.track_alias_service import TrackAliasService
 from app.track_sectors_service import TrackSectorsService
-from sqlalchemy.ext.asyncio import AsyncSession
+from app.udp_receiver import receiver
+from app.websocket import manager
 
 settings = get_settings()
 logging.basicConfig(level=logging.INFO)
@@ -40,7 +49,7 @@ pipeline.set_session_factory(async_session)
 
 
 async def udp_handler(data: bytes):
-    """Handle incoming UDP packets"""
+    """Process one UDP packet and broadcast the resulting frame."""
     frame = await pipeline.process_packet(data)
     if frame:
         await manager.broadcast(frame, channel="live")
@@ -53,8 +62,7 @@ def _log_udp_failure(task: asyncio.Task):
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Application lifespan manager"""
-    logger.info("Starting Telemetry Suite...")
+    logger.info(f"Starting {settings.APP_NAME}")
     if not settings.CONTROL_KEY:
         logger.warning("CONTROL_KEY is not set: anyone who can reach this server can record, rename and delete")
     await init_db()
@@ -78,9 +86,9 @@ async def lifespan(app: FastAPI):
         pipeline.add_listener(lights.on_frame)
         lights_task = asyncio.create_task(lights.run())
         logger.info(f"Race lights on: {settings.HA_LIGHT_LEFT}, {settings.HA_LIGHT_RIGHT}")
-    
+
     yield
-    
+
     receiver.stop()
     pipeline.stop_recording()
     await recorder.drain()
@@ -88,7 +96,7 @@ async def lifespan(app: FastAPI):
     if lights_task:
         lights_task.cancel()
     await asyncio.gather(udp_task, return_exceptions=True)
-    logger.info("Telemetry Suite stopped")
+    logger.info(f"{settings.APP_NAME} stopped")
 
 
 app = FastAPI(
@@ -125,7 +133,6 @@ app.add_middleware(
 )
 
 
-# Health
 @app.get("/health")
 async def health():
     return {"status": "ok", "service": settings.APP_NAME}
@@ -137,9 +144,7 @@ async def get_access():
     return {"protected": bool(settings.CONTROL_KEY)}
 
 
-# ============================================================================
-# LIVE TELEMETRY ENDPOINTS
-# ============================================================================
+# --- Live telemetry ---
 
 @app.get("/api/session")
 async def get_session():
@@ -256,9 +261,7 @@ async def stop_recording():
     return _recording_status()
 
 
-# ============================================================================
-# CSV IMPORT / EXPORT ENDPOINTS
-# ============================================================================
+# --- Stored sessions ---
 
 @app.post("/api/import/validate")
 async def validate_csv_upload(
@@ -269,9 +272,7 @@ async def validate_csv_upload(
     try:
         content = await file.read()
         text = content.decode("utf-8")
-        service = CSVImportService(db)
-        result = await service.validate_upload(text)
-        return result
+        return await CSVImportService(db).validate_upload(text)
     except Exception as e:
         logger.error(f"Validation error: {e}")
         raise HTTPException(status_code=400, detail=str(e))
@@ -287,17 +288,10 @@ async def import_csv(
     try:
         content = await file.read()
         text = content.decode("utf-8")
-        service = CSVImportService(db)
-        
-        # Collect final result from generator
-        final_result = None
-        async for update in service.import_csv(text, file.filename, session_name):
-            final_result = update
-        
-        if final_result and final_result.get("status") == "error":
-            raise HTTPException(status_code=400, detail=final_result.get("message", "Import failed"))
-        
-        return final_result
+        result = await CSVImportService(db).import_csv(text, file.filename, session_name)
+        if result["status"] == "error":
+            raise HTTPException(status_code=400, detail=result["message"])
+        return result
     except HTTPException:
         raise
     except Exception as e:
@@ -308,16 +302,13 @@ async def import_csv(
 @app.get("/api/import/sessions")
 async def get_imported_sessions(db: AsyncSession = Depends(get_db)):
     """Get all imported sessions."""
-    service = CSVImportService(db)
-    sessions = await service.get_sessions()
-    return {"sessions": sessions}
+    return {"sessions": await CSVImportService(db).get_sessions()}
 
 
 @app.get("/api/import/sessions/{session_id}")
 async def get_imported_session(session_id: UUIDStr, db: AsyncSession = Depends(get_db)):
     """Get a single imported session with laps."""
-    service = CSVImportService(db)
-    session = await service.get_session(session_id)
+    session = await CSVImportService(db).get_session(session_id)
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
     return session
@@ -332,8 +323,7 @@ async def rename_imported_session(
     session_id: UUIDStr, body: SessionRename, db: AsyncSession = Depends(get_db)
 ):
     """Rename an imported or live session."""
-    service = CSVImportService(db)
-    session = await service.rename_session(session_id, body.name)
+    session = await CSVImportService(db).rename_session(session_id, body.name)
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
     return session
@@ -346,8 +336,7 @@ async def get_session_telemetry(
     db: AsyncSession = Depends(get_db),
 ):
     """Get telemetry samples for a session."""
-    service = CSVImportService(db)
-    data = await service.get_session_telemetry(session_id, lap_numbers)
+    data = await CSVImportService(db).get_session_telemetry(session_id, lap_numbers)
     if not data:
         raise HTTPException(status_code=404, detail="Session not found")
     return data
@@ -378,8 +367,7 @@ class LapNicknameUpdate(BaseModel):
 @app.patch("/api/import/laps/{lap_id}")
 async def set_lap_nickname(lap_id: UUIDStr, body: LapNicknameUpdate, db: AsyncSession = Depends(get_db)):
     """Set a lap's nickname; an empty string clears it. Returns the lap."""
-    service = CSVImportService(db)
-    lap = await service.set_lap_nickname(lap_id, body.nickname)
+    lap = await CSVImportService(db).set_lap_nickname(lap_id, body.nickname)
     if not lap:
         raise HTTPException(status_code=404, detail="Lap not found")
     return lap
@@ -388,16 +376,14 @@ async def set_lap_nickname(lap_id: UUIDStr, body: LapNicknameUpdate, db: AsyncSe
 @app.get("/api/import/laps/{lap_id}/telemetry")
 async def get_lap_telemetry(lap_id: UUIDStr, db: AsyncSession = Depends(get_db)):
     """Get telemetry samples for a specific lap."""
-    service = CSVImportService(db)
-    samples = await service.get_lap_telemetry(lap_id)
+    samples = await CSVImportService(db).get_lap_telemetry(lap_id)
     return {"lap_id": lap_id, "samples": samples, "count": len(samples)}
 
 
 @app.get("/api/import/laps/{lap_id}/resampled")
 async def get_lap_resampled(lap_id: UUIDStr, db: AsyncSession = Depends(get_db)):
     """Get resampled (fixed-distance grid) telemetry for a specific lap."""
-    service = CSVImportService(db)
-    samples = await service.get_lap_resampled(lap_id)
+    samples = await CSVImportService(db).get_lap_resampled(lap_id)
     if samples is None:
         raise HTTPException(status_code=404, detail="Lap not found or not resampled")
     return {"lap_id": lap_id, "samples": samples, "count": len(samples)}
@@ -406,8 +392,7 @@ async def get_lap_resampled(lap_id: UUIDStr, db: AsyncSession = Depends(get_db))
 @app.delete("/api/import/sessions/{session_id}")
 async def delete_imported_session(session_id: UUIDStr, db: AsyncSession = Depends(get_db)):
     """Delete an imported session."""
-    service = CSVImportService(db)
-    success = await service.delete_session(session_id)
+    success = await CSVImportService(db).delete_session(session_id)
     if not success:
         raise HTTPException(status_code=404, detail="Session not found")
     return {"status": "deleted", "session_id": session_id}
@@ -421,25 +406,21 @@ async def export_session_csv(
     db: AsyncSession = Depends(get_db),
 ):
     """Export session telemetry to CSV."""
-    service = CSVImportService(db)
-    
-    if format == "csv":
-        csv_data = await service.export_session_csv(session_id, lap_numbers)
-        if not csv_data:
-            raise HTTPException(status_code=404, detail="Session not found")
-        
-        return PlainTextResponse(
-            content=csv_data,
-            media_type="text/csv",
-            headers={"Content-Disposition": f"attachment; filename=session_{session_id}.csv"}
-        )
-    else:
+    if format != "csv":
         raise HTTPException(status_code=400, detail=f"Unsupported format: {format}")
 
+    csv_data = await CSVImportService(db).export_session_csv(session_id, lap_numbers)
+    if not csv_data:
+        raise HTTPException(status_code=404, detail="Session not found")
 
-# ============================================================================
-# TRACK NICKNAMES
-# ============================================================================
+    return PlainTextResponse(
+        content=csv_data,
+        media_type="text/csv",
+        headers={"Content-Disposition": f"attachment; filename=session_{session_id}.csv"},
+    )
+
+
+# --- Tracks ---
 
 class TrackAliasUpdate(BaseModel):
     nickname: str = Field(max_length=80)
@@ -468,9 +449,7 @@ async def get_track_sectors(db: AsyncSession = Depends(get_db)):
     }}
 
 
-# ============================================================================
-# WEBSOCKET
-# ============================================================================
+# --- WebSocket ---
 @app.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket):
     await manager.connect(websocket)
@@ -480,28 +459,28 @@ async def websocket_endpoint(websocket: WebSocket):
             try:
                 data = json.loads(message)
                 action = data.get("action")
-                
+
                 if action == "subscribe":
                     channel = data.get("channel", "live")
                     await manager.subscribe(websocket, channel)
                     await websocket.send_json({"type": "subscribed", "channel": channel})
-                    
+
                 elif action == "unsubscribe":
                     channel = data.get("channel", "live")
                     await manager.unsubscribe(websocket, channel)
-                    
+
                 elif action == "get_session":
                     await websocket.send_json({
                         "type": "session",
                         "data": pipeline.get_session_summary()
                     })
-                    
+
                 else:
                     await websocket.send_json({"type": "error", "message": "Unknown action"})
-                    
+
             except json.JSONDecodeError:
                 await websocket.send_json({"type": "error", "message": "Invalid JSON"})
-                
+
     except WebSocketDisconnect:
         await manager.disconnect(websocket)
     except Exception as e:

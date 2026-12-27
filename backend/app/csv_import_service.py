@@ -1,21 +1,56 @@
 """
-CSV Import Service - orchestrates parsing, normalization, and database storage.
+Stored sessions: CSV import and export, and every query over imported and live-recorded laps.
 """
 import csv
 import io
-import uuid
 import logging
+import uuid
 from datetime import datetime
-from typing import List, Dict, Any, Optional, AsyncGenerator
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, delete
+from typing import Any, Dict, List, Optional
 
-from app.csv_parser import validate_csv_preview, stream_csv_rows
-from app.csv_normalizer import normalize_telemetry_data
-from app.resampler import build_resampled_point_list, resample_lap
-from app.models import ImportedSession, ImportedLap, TelemetrySample, SessionField, GridLap
+from sqlalchemy import delete, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.csv_normalizer import NormalizedLap, normalize_telemetry_data
+from app.csv_parser import stream_csv_rows, validate_csv_preview
+from app.models import (
+    GridLap,
+    ImportedLap,
+    ImportedSession,
+    SessionField,
+    TelemetrySample,
+)
+from app.resampler import CHANNELS, build_resampled_point_list, resample_lap
 
 logger = logging.getLogger(__name__)
+
+SAMPLE_FLUSH_SIZE = 2000
+
+# TelemetrySample columns copied unchanged from a NormalizedSample.
+_STORED_SAMPLE_FIELDS = (
+    "bin_index", "normalized_track_position",
+    "world_position_x", "world_position_y", "world_position_z",
+    "world_right_x", "world_right_y", "world_right_z",
+    "velocity_x", "velocity_y", "velocity_z", "speed", "speed_kmh",
+    "gforce_lat", "gforce_lon", "gforce_vert",
+    "throttle", "brake", "steering", "gear", "rpm", "race_position",
+    "lap_time", "delta_time", "sector", "cumulative_distance", "trajectory_curvature",
+)
+
+# Sample fields returned by the lap and the session telemetry endpoints.
+_LAP_TELEMETRY_FIELDS = (
+    "bin_index", "normalized_track_position",
+    "world_position_x", "world_position_y", "world_position_z",
+    "velocity_x", "velocity_y", "velocity_z", "speed", "speed_kmh",
+    "throttle", "brake", "steering", "gear", "rpm", "gforce_lat", "race_position",
+    "lap_time", "delta_time", "sector", "cumulative_distance", "trajectory_curvature",
+)
+_SESSION_TELEMETRY_FIELDS = (
+    "bin_index", "normalized_track_position",
+    "world_position_x", "world_position_y", "world_position_z", "speed_kmh",
+    "throttle", "brake", "steering", "gear", "rpm", "gforce_lat",
+    "delta_time", "sector", "cumulative_distance",
+)
 
 
 def normalize_nickname(raw: str) -> Optional[str]:
@@ -29,14 +64,32 @@ def utc_iso(value: Optional[datetime]) -> Optional[str]:
     return f"{value.isoformat()}Z" if value else None
 
 
+def _pick(source: Any, names: tuple) -> Dict[str, Any]:
+    return {name: getattr(source, name) for name in names}
+
+
+def _import_error(message: str) -> Dict[str, Any]:
+    return {"status": "error", "progress": 0, "message": message}
+
+
+def _lap_phase(lap: NormalizedLap) -> str:
+    if lap.is_out_lap:
+        return "out_lap"
+    if lap.is_flying_lap:
+        return "flying_lap"
+    if lap.is_in_lap:
+        return "in_lap"
+    return "unknown"
+
+
 class CSVImportService:
     def __init__(self, db: AsyncSession):
         self.db = db
-    
+
     async def validate_upload(self, file_content: str) -> Dict[str, Any]:
         """Validate a CSV file and return preview info."""
         result = validate_csv_preview(file_content)
-        
+
         return {
             "valid": result.valid,
             "headers": result.headers,
@@ -46,70 +99,38 @@ class CSVImportService:
             "sample_rows": result.sample_rows[:5],
             "errors": result.errors,
         }
-    
+
     async def import_csv(
         self,
         file_content: str,
         file_name: str,
         session_name: Optional[str] = None,
-    ) -> AsyncGenerator[Dict[str, Any], None]:
+    ) -> Dict[str, Any]:
+        """Import a CSV file as a new session.
+
+        Returns the outcome: `status` is "complete", with the new session, or "error".
         """
-        Import a CSV file with progress updates.
-        Yields progress dicts with status and percentage.
-        """
-        # Step 1: Validate
-        yield {"status": "validating", "progress": 0, "message": "Validating CSV..."}
         validation = validate_csv_preview(file_content)
         if not validation.valid:
-            yield {
-                "status": "error",
-                "progress": 0,
-                "message": f"Invalid CSV: missing {validation.missing_required}",
-            }
-            return
-        
-        # Step 2: Parse and normalize in chunks
-        yield {"status": "parsing", "progress": 10, "message": "Parsing telemetry data..."}
-        
-        all_rows = []
-        for chunk in stream_csv_rows(file_content, chunk_size=5000):
-            all_rows.extend(chunk)
-            yield {
-                "status": "parsing",
-                "progress": min(10 + int(len(all_rows) / max(validation.row_count, 1) * 30), 40),
-                "message": f"Parsed {len(all_rows)} rows...",
-            }
-        
-        if not all_rows:
-            yield {"status": "error", "progress": 0, "message": "No valid data found in file"}
-            return
-        
-        # Step 3: Normalize
-        yield {"status": "normalizing", "progress": 45, "message": "Computing derived metrics..."}
-        
-        track_length = all_rows[0].get("trackLength", 0) or 0
-        laps, metadata = normalize_telemetry_data(all_rows, track_length)
-        
-        yield {
-            "status": "normalizing",
-            "progress": 60,
-            "message": f"Normalized {len(laps)} laps...",
-        }
-        
-        # Step 4: Store in database
-        yield {"status": "storing", "progress": 65, "message": "Storing session..."}
-        
+            return _import_error(f"Invalid CSV: missing {validation.missing_required}")
+
+        rows = [row for chunk in stream_csv_rows(file_content, chunk_size=5000) for row in chunk]
+        if not rows:
+            return _import_error("No valid data found in file")
+
+        laps, metadata = normalize_telemetry_data(rows, rows[0].get("trackLength") or 0)
+
         session = ImportedSession(
             id=uuid.uuid4(),
             name=session_name or file_name.replace(".csv", "").replace("_", " "),
-            track=metadata.get("track_id", "Unknown"),
-            track_id=metadata.get("track_id"),
-            track_length=metadata.get("track_length", 0),
-            car_id=metadata.get("car_id"),
+            track=metadata["track_id"],
+            track_id=metadata["track_id"],
+            track_length=metadata["track_length"],
+            car_id=metadata["car_id"],
             file_name=file_name,
-            sample_count=metadata.get("total_samples", 0),
-            lap_count=metadata.get("lap_count", 0),
-            best_lap_time_ms=metadata.get("best_lap_time_ms"),
+            sample_count=metadata["total_samples"],
+            lap_count=metadata["lap_count"],
+            best_lap_time_ms=metadata["best_lap_time_ms"],
             extra_data={
                 "import_version": "1.0",
                 "source": "csv",
@@ -117,46 +138,33 @@ class CSVImportService:
                 **metadata,
             },
         )
-        
         self.db.add(session)
-        
-        # Store laps and samples in batches to minimize DB roundtrips
-        lap_count = len(laps)
-        sample_flush_threshold = 2000  # Flush samples every N records
-        total_samples_added = 0
-        
-        for i, lap in enumerate(laps):
-            progress = 65 + int((i / max(lap_count, 1)) * 20)
-            yield {
-                "status": "storing",
-                "progress": progress,
-                "message": f"Storing lap {i+1}/{lap_count}...",
-            }
-            
-            # Build sample dicts for resampling
-            sample_dicts = [
-                {
-                    "normalized_track_position": s.normalized_track_position,
-                    "cumulative_distance": s.cumulative_distance,
-                    "speed_kmh": s.speed_kmh,
-                    "throttle": s.throttle,
-                    "brake": s.brake,
-                    "steering": s.steering,
-                    "gear": s.gear,
-                    "rpm": s.rpm,
-                    "gforce_lat": s.gforce_lat,
-                    "world_position_x": s.world_position_x,
-                    "world_position_y": s.world_position_y,
-                    "world_position_z": s.world_position_z,
-                    "lap_time": s.lap_time,
-                }
-                for s in lap.samples
-            ]
-            resampled = resample_lap(sample_dicts)
+        await self._store_laps(session.id, laps)
+        await self.db.commit()
 
+        return {
+            "status": "complete",
+            "progress": 100,
+            "message": f"Import complete: {len(laps)} laps, {metadata['total_samples']} samples",
+            "session_id": str(session.id),
+            "session": {
+                "id": str(session.id),
+                "name": session.name,
+                "track": session.track,
+                "lap_count": session.lap_count,
+                "sample_count": session.sample_count,
+                "best_lap_time_ms": session.best_lap_time_ms,
+                "created_at": utc_iso(session.created_at),
+            },
+        }
+
+    async def _store_laps(self, session_id: uuid.UUID, laps: List[NormalizedLap]) -> None:
+        """Add the laps and their samples, flushing in batches to bound memory and round trips."""
+        unflushed = 0
+        for lap in laps:
             lap_record = ImportedLap(
                 id=uuid.uuid4(),
-                session_id=session.id,
+                session_id=session_id,
                 lap_number=lap.lap_number,
                 lap_index=lap.lap_index,
                 lap_time_ms=lap.lap_time_ms,
@@ -171,97 +179,48 @@ class CSVImportService:
                     "is_out_lap": lap.is_out_lap,
                     "is_flying_lap": lap.is_flying_lap,
                     "is_in_lap": lap.is_in_lap,
-                    "is_pit_lap": lap.is_pit_lap,
-                    "phases_seen": ["out_lap"] if lap.is_out_lap else (["flying_lap"] if lap.is_flying_lap else (["in_lap"] if lap.is_in_lap else ["unknown"])),
+                    "is_pit_lap": False,  # The CSV format does not say.
+                    "phases_seen": [_lap_phase(lap)],
                 },
-                resampled_data=resampled,
+                resampled_data=resample_lap(
+                    [_pick(s, ("normalized_track_position", *CHANNELS)) for s in lap.samples]
+                ),
             )
             self.db.add(lap_record)
-            
-            # Buffer samples and flush in batches
+
             for sample in lap.samples:
-                sample_record = TelemetrySample(
+                self.db.add(TelemetrySample(
                     id=uuid.uuid4(),
-                    session_id=session.id,
+                    session_id=session_id,
                     lap_id=lap_record.id,
-                    bin_index=sample.bin_index,
-                    normalized_track_position=sample.normalized_track_position,
-                    world_position_x=sample.world_position_x,
-                    world_position_y=sample.world_position_y,
-                    world_position_z=sample.world_position_z,
-                    world_right_x=sample.world_right_x,
-                    world_right_y=sample.world_right_y,
-                    world_right_z=sample.world_right_z,
-                    velocity_x=sample.velocity_x,
-                    velocity_y=sample.velocity_y,
-                    velocity_z=sample.velocity_z,
-                    speed=sample.speed,
-                    speed_kmh=sample.speed_kmh,
-                    gforce_lat=sample.gforce_lat,
-                    gforce_lon=sample.gforce_lon,
-                    gforce_vert=sample.gforce_vert,
-                    throttle=sample.throttle,
-                    brake=sample.brake,
-                    steering=sample.steering,
-                    gear=sample.gear,
-                    rpm=sample.rpm,
-                    race_position=sample.race_position,
-                    lap_time=sample.lap_time,
-                    delta_time=sample.delta_time,
-                    sector=sample.sector,
-                    cumulative_distance=sample.cumulative_distance,
-                    trajectory_curvature=sample.trajectory_curvature,
-                )
-                self.db.add(sample_record)
-                total_samples_added += 1
-                
-                if total_samples_added >= sample_flush_threshold:
+                    **_pick(sample, _STORED_SAMPLE_FIELDS),
+                ))
+                unflushed += 1
+                if unflushed >= SAMPLE_FLUSH_SIZE:
                     await self.db.flush()
-                    total_samples_added = 0
-        
-        await self.db.commit()
-        
-        yield {
-            "status": "complete",
-            "progress": 100,
-            "message": f"Import complete: {lap_count} laps, {metadata.get('total_samples', 0)} samples",
-            "session_id": str(session.id),
-            "session": {
-                "id": str(session.id),
-                "name": session.name,
-                "track": session.track,
-                "lap_count": session.lap_count,
-                "sample_count": session.sample_count,
-                "best_lap_time_ms": session.best_lap_time_ms,
-                "created_at": utc_iso(session.created_at),
-            },
-        }
-    
+                    unflushed = 0
+
     async def get_sessions(self) -> List[Dict[str, Any]]:
         """Get all imported sessions."""
         result = await self.db.execute(
             select(ImportedSession).order_by(ImportedSession.created_at.desc())
         )
         sessions = result.scalars().all()
-        
+
         return [self._session_to_dict(s) for s in sessions]
 
     async def get_session(self, session_id: str) -> Optional[Dict[str, Any]]:
         """Get a single session with its laps."""
-        result = await self.db.execute(
-            select(ImportedSession).where(ImportedSession.id == uuid.UUID(session_id))
-        )
-        session = result.scalar_one_or_none()
+        session = await self.db.get(ImportedSession, uuid.UUID(session_id))
         if not session:
             return None
-        
-        # Get laps
+
         laps_result = await self.db.execute(
             select(ImportedLap).where(ImportedLap.session_id == uuid.UUID(session_id))
             .order_by(ImportedLap.lap_number)
         )
         laps = laps_result.scalars().all()
-        
+
         return {**self._session_to_dict(session), "laps": [self._lap_to_dict(lap) for lap in laps]}
 
     async def rename_session(self, session_id: str, name: str) -> Optional[Dict[str, Any]]:
@@ -372,7 +331,7 @@ class CSVImportService:
         lap.nickname = normalize_nickname(nickname)
         await self.db.commit()
         return self._lap_to_dict(lap)
-    
+
     async def get_lap_telemetry(self, lap_id: str) -> List[Dict[str, Any]]:
         """Get all telemetry samples for a lap."""
         result = await self.db.execute(
@@ -380,36 +339,8 @@ class CSVImportService:
             .where(TelemetrySample.lap_id == uuid.UUID(lap_id))
             .order_by(TelemetrySample.bin_index)
         )
-        samples = result.scalars().all()
-        
-        return [
-            {
-                "bin_index": s.bin_index,
-                "normalized_track_position": s.normalized_track_position,
-                "world_position_x": s.world_position_x,
-                "world_position_y": s.world_position_y,
-                "world_position_z": s.world_position_z,
-                "velocity_x": s.velocity_x,
-                "velocity_y": s.velocity_y,
-                "velocity_z": s.velocity_z,
-                "speed": s.speed,
-                "speed_kmh": s.speed_kmh,
-                "throttle": s.throttle,
-                "brake": s.brake,
-                "steering": s.steering,
-                "gear": s.gear,
-                "rpm": s.rpm,
-                "gforce_lat": s.gforce_lat,
-                "race_position": s.race_position,
-                "lap_time": s.lap_time,
-                "delta_time": s.delta_time,
-                "sector": s.sector,
-                "cumulative_distance": s.cumulative_distance,
-                "trajectory_curvature": s.trajectory_curvature,
-            }
-            for s in samples
-        ]
-    
+        return [_pick(s, _LAP_TELEMETRY_FIELDS) for s in result.scalars().all()]
+
     async def _session_samples(self, session_id: uuid.UUID, lap_numbers: Optional[List[int]]) -> List[TelemetrySample]:
         """A session's samples in lap order, optionally only for some lap numbers."""
         query = select(TelemetrySample).where(TelemetrySample.session_id == session_id)
@@ -424,60 +355,37 @@ class CSVImportService:
 
     async def get_session_telemetry(self, session_id: str, lap_numbers: Optional[List[int]] = None) -> Dict[str, Any]:
         """Get telemetry for a session, optionally filtered by lap numbers."""
-        result = await self.db.execute(
-            select(ImportedSession).where(ImportedSession.id == uuid.UUID(session_id))
-        )
-        session = result.scalar_one_or_none()
+        session = await self.db.get(ImportedSession, uuid.UUID(session_id))
         if not session:
             return {}
-        
+
         samples = await self._session_samples(session.id, lap_numbers)
 
         return {
             "session_id": session_id,
             "samples": [
-                {
-                    "bin_index": s.bin_index,
-                    "lap_id": str(s.lap_id) if s.lap_id else None,
-                    "normalized_track_position": s.normalized_track_position,
-                    "world_position_x": s.world_position_x,
-                    "world_position_y": s.world_position_y,
-                    "world_position_z": s.world_position_z,
-                    "speed_kmh": s.speed_kmh,
-                    "throttle": s.throttle,
-                    "brake": s.brake,
-                    "steering": s.steering,
-                    "gear": s.gear,
-                    "rpm": s.rpm,
-                    "gforce_lat": s.gforce_lat,
-                    "delta_time": s.delta_time,
-                    "sector": s.sector,
-                    "cumulative_distance": s.cumulative_distance,
-                }
+                {"lap_id": str(s.lap_id) if s.lap_id else None, **_pick(s, _SESSION_TELEMETRY_FIELDS)}
                 for s in samples
             ],
             "count": len(samples),
         }
-    
+
     async def delete_session(self, session_id: str) -> bool:
         """Delete a session and all its data.
-        
-        Deletes child records (samples, laps) first to avoid FK constraint violations,
-        since the raw SQL delete does not trigger SQLAlchemy ORM cascades.
+
+        Bulk deletes bypass the ORM cascades, so child rows go first, samples before the
+        laps they reference.
         """
         sid = uuid.UUID(session_id)
         try:
-            # Delete samples first (they reference both session and lap)
             await self.db.execute(
                 delete(TelemetrySample).where(TelemetrySample.session_id == sid)
             )
-            # Delete laps (they reference session)
             await self.db.execute(
                 delete(ImportedLap).where(ImportedLap.session_id == sid)
             )
             await self.db.execute(delete(SessionField).where(SessionField.session_id == sid))
             await self.db.execute(delete(GridLap).where(GridLap.session_id == sid))
-            # Delete the session itself
             result = await self.db.execute(
                 delete(ImportedSession).where(ImportedSession.id == sid)
             )
@@ -487,29 +395,22 @@ class CSVImportService:
             logger.error(f"Error deleting session: {e}")
             await self.db.rollback()
             return False
-    
+
     async def get_lap_resampled(self, lap_id: str) -> Optional[List[Dict[str, Any]]]:
         """Get pre-computed resampled telemetry for a lap."""
-        result = await self.db.execute(
-            select(ImportedLap).where(ImportedLap.id == uuid.UUID(lap_id))
-        )
-        lap = result.scalar_one_or_none()
+        lap = await self.db.get(ImportedLap, uuid.UUID(lap_id))
         if not lap or not lap.resampled_data:
             return None
         return build_resampled_point_list(lap.resampled_data)
 
     async def export_session_csv(self, session_id: str, lap_numbers: Optional[List[int]] = None) -> str:
         """Export session data to CSV string."""
-        result = await self.db.execute(
-            select(ImportedSession).where(ImportedSession.id == uuid.UUID(session_id))
-        )
-        session = result.scalar_one_or_none()
+        session = await self.db.get(ImportedSession, uuid.UUID(session_id))
         if not session:
             return ""
-        
+
         samples = await self._session_samples(session.id, lap_numbers)
 
-        # Build CSV
         output = io.StringIO()
         fieldnames = [
             "session_id", "lap_id", "bin_index", "normalized_track_position",
@@ -519,10 +420,10 @@ class CSVImportService:
             "gear", "rpm", "gforce_lat", "delta_time", "sector",
             "cumulative_distance",
         ]
-        
+
         writer = csv.DictWriter(output, fieldnames=fieldnames)
         writer.writeheader()
-        
+
         for s in samples:
             writer.writerow({
                 "session_id": str(s.session_id),
@@ -547,5 +448,5 @@ class CSVImportService:
                 "sector": s.sector,
                 "cumulative_distance": round(s.cumulative_distance, 4) if s.cumulative_distance else 0,
             })
-        
+
         return output.getvalue()

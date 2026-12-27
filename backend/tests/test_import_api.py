@@ -21,12 +21,25 @@ class ImportEndpointTest(unittest.TestCase):
         for path in ("sessions/nope", "sessions/nope/field", "laps/nope/resampled"):
             self.assertEqual(self.client.get(f"/api/import/{path}").status_code, 422, path)
 
+    def test_an_unusable_csv_is_a_400_with_the_reason(self):
+        for body, reason in ((b"", "missing"), (b"a,b\n1,2", "missing"),
+                             (",".join(sorted(REQUIRED_COLUMNS)).encode(), "No valid data")):
+            response = self.client.post("/api/import/csv", files={"file": ("a.csv", body)})
+            self.assertEqual(response.status_code, 400, body)
+            self.assertIn(reason, response.json()["detail"])
+
+    def test_an_empty_file_is_reported_by_the_preview(self):
+        response = self.client.post("/api/import/validate", files={"file": ("a.csv", b"")})
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.json()["valid"])
+        self.assertEqual(response.json()["errors"], ["Empty file"])
+
     def test_the_session_name_typed_in_the_import_form_reaches_the_service(self):
         seen = {}
 
         async def fake_import(service, text, file_name, session_name=None):
             seen["name"] = session_name
-            yield {"status": "complete"}
+            return {"status": "complete"}
 
         with mock.patch.object(main.CSVImportService, "import_csv", fake_import):
             response = self.client.post(

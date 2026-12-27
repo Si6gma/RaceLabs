@@ -1,8 +1,13 @@
 import unittest
 
-from app.sector_bounds import SectorBoundaryLearner
+from app.sector_bounds import (
+    DrsZoneLearner,
+    SectorBoundaryLearner,
+    drs_span,
+    merge_bounds,
+    merge_drs_zones,
+)
 from app.telemetry import TelemetryPipeline
-from app.track_sectors_service import merge_bounds
 
 SPA = 10
 
@@ -105,19 +110,11 @@ class PipelineSectorBoundsTest(unittest.TestCase):
         self.assertEqual(pipe.get_session_summary()["sector_bounds"], [None, None])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
-from app.sector_bounds import DrsZoneLearner, merge_drs_zones  # noqa: E402
-
-
 def drs_frame(*states):
-    """Each state is (lap_distance, drs_open) for one car; returns the three per-car arrays."""
+    """Each state is (lap_distance, drs_open) for one car; returns the lap and telemetry arrays."""
     laps = [{"lap_distance": d} for d, _ in states]
-    status = [{} for _ in states]
     tel = [{"drs": o} for _, o in states]
-    return laps, status, tel
+    return laps, tel
 
 
 class DrsLearnerTest(unittest.TestCase):
@@ -170,13 +167,6 @@ class DrsLearnerTest(unittest.TestCase):
         self.assertFalse(self.feed((2800.0, 0)))
         self.assertEqual(self.learner.zones(), [])
 
-    def test_flickering_drs_allowed_is_irrelevant(self):
-        # Only the wing matters: nothing happens without a drs 0->1->0 cycle.
-        laps, _, tel = drs_frame((1000.0, 0))
-        for allowed in (0, 1, 0, 1):
-            self.assertFalse(self.learner.update(laps, [{"drs_allowed": allowed}], tel, SPA))
-        self.assertEqual(self.learner.zones(), [])
-
     def test_opening_at_zero_distance_is_ignored(self):
         self.feed((0.0, 0))
         self.feed((0.0, 1))
@@ -217,12 +207,12 @@ class DrsZoneMergeTest(unittest.TestCase):
 
 
 class PipelineDrsTest(unittest.TestCase):
-    def test_summary_carries_learned_zones_once_all_arrays_seen(self):
+    def test_summary_carries_learned_zones_once_both_arrays_seen(self):
         pipe = TelemetryPipeline()
         pipe._start_session()
         pipe._update_session({"track_id": SPA, "session_type": 10, "track_length": 7004, "total_laps": 5})
-        laps, status, tel = drs_frame((1000.0, 0))
-        pipe._multicar.update({"lap_all": laps, "status_all": status, "telemetry_all": tel})
+        laps, tel = drs_frame((1000.0, 0))
+        pipe._multicar.update({"lap_all": laps, "telemetry_all": tel})
         pipe._learn_drs()
         pipe._multicar["telemetry_all"] = [{"drs": 1}]
         pipe._multicar["lap_all"] = [{"lap_distance": 1210.0}]
@@ -231,9 +221,6 @@ class PipelineDrsTest(unittest.TestCase):
         pipe._multicar["lap_all"] = [{"lap_distance": 1900.0}]
         pipe._learn_drs()
         self.assertEqual(pipe.get_session_summary()["drs_zones"], [{"start": 1210.0, "end": 1900.0}])
-
-
-from app.sector_bounds import drs_span  # noqa: E402
 
 
 class DrsZoneRulesTest(unittest.TestCase):

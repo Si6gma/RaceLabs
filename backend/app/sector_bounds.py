@@ -1,14 +1,29 @@
-"""
-Sector boundary learner: watches every car's sector number and remembers the
-lap_distance at which it first changed. Cars report a little past the line, so
-the smallest distance seen across cars and laps is the best estimate.
-"""
+"""Learns a track's sector lines and DRS zones from what the cars on it report."""
 from typing import Dict, List, Optional, Tuple
 
 Bounds = Tuple[Optional[float], Optional[float]]
 
 
+def smaller(a: Optional[float], b: Optional[float]) -> Optional[float]:
+    """The smaller of two values; None means unknown and never wins."""
+    known = [v for v in (a, b) if v is not None]
+    return min(known, default=None)
+
+
+def larger(a: Optional[float], b: Optional[float]) -> Optional[float]:
+    """The larger of two values; None means unknown and never wins."""
+    known = [v for v in (a, b) if v is not None]
+    return max(known, default=None)
+
+
+def merge_bounds(a: Bounds, b: Bounds) -> Bounds:
+    return (smaller(a[0], b[0]), smaller(a[1], b[1]))
+
+
 class SectorBoundaryLearner:
+    """Remembers the lap_distance at which any car's sector number first changed. Cars report
+    a little past the line, so the smallest distance seen is the best estimate."""
+
     def __init__(self):
         self._track_id: Optional[int] = None
         self._bounds: List[Optional[float]] = [None, None]
@@ -20,7 +35,7 @@ class SectorBoundaryLearner:
         """Remember stored bounds for a track; they apply whenever that track is current."""
         self._seeds[track_id] = (s1, s2)
         if track_id == self._track_id:
-            self._bounds = [_min(self._bounds[0], s1), _min(self._bounds[1], s2)]
+            self._bounds = list(merge_bounds(self.bounds(), (s1, s2)))
 
     def bounds(self, track_id: Optional[int] = None) -> Bounds:
         """Current bounds, or the known bounds for `track_id` when it is not the current track."""
@@ -53,14 +68,6 @@ class SectorBoundaryLearner:
         self._prev_sector = {}
         seed = self._seeds.get(track_id, (None, None))
         self._bounds = [seed[0], seed[1]]
-
-
-def _min(a: Optional[float], b: Optional[float]) -> Optional[float]:
-    if a is None:
-        return b
-    if b is None:
-        return a
-    return min(a, b)
 
 
 # Zone starts closer than this belong to the same DRS zone.
@@ -100,20 +107,8 @@ def merge_drs_zones(stored: List[Zone], new: List[Zone]) -> List[Zone]:
             merged.append(dict(zone))
             continue
         match["start"] = min(match["start"], zone["start"])
-        match["end"] = _max(match["end"], zone["end"])
-    return _sorted(merged)
-
-
-def _sorted(zones: List[Zone]) -> List[Zone]:
-    return sorted(zones, key=lambda z: z["start"])
-
-
-def _max(a: Optional[float], b: Optional[float]) -> Optional[float]:
-    if a is None:
-        return b
-    if b is None:
-        return a
-    return max(a, b)
+        match["end"] = larger(match["end"], zone["end"])
+    return sorted(merged, key=lambda z: z["start"])
 
 
 class DrsZoneLearner:
@@ -138,8 +133,8 @@ class DrsZoneLearner:
             return [dict(z) for z in self._zones]
         return [dict(z) for z in self._seeds.get(track_id, [])]
 
-    def update(self, lap_all: List[dict], status_all: List[dict], telemetry_all: List[dict], track_id: int) -> bool:
-        """Feed the latest per-car arrays (status_all is unused). Returns True when a zone was added or grew."""
+    def update(self, lap_all: List[dict], telemetry_all: List[dict], track_id: int) -> bool:
+        """Feed the latest per-car arrays. Returns True when a zone was added or grew."""
         if track_id != self._track_id:
             self._reset(track_id)
         spans: List[Zone] = []

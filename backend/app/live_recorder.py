@@ -30,7 +30,14 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional, Set, Tuple
 
 from sqlalchemy import insert, select
 
-from app.models import GridLap, ImportedLap, ImportedSession, SessionField, TelemetrySample
+from app.decoder import NUM_CARS
+from app.models import (
+    GridLap,
+    ImportedLap,
+    ImportedSession,
+    SessionField,
+    TelemetrySample,
+)
 from app.resampler import resample_lap
 
 logger = logging.getLogger(__name__)
@@ -48,7 +55,7 @@ SAMPLE_FLUSH_THRESHOLD = 2000
 FLASHBACK_REWIND_M = 20.0
 # Field positions are kept at most this often (session_time seconds).
 FIELD_FRAME_INTERVAL_S = 0.1
-GRID_SIZE = 22
+# The game's session type of a time trial, where every other car is a ghost.
 TIME_TRIAL_TYPE_ID = 13
 # The session extra_data keys describing who is in the session.
 ROSTER_KEYS = ("participants", "car_team_ids", "player_car_index")
@@ -143,7 +150,7 @@ def field_frame(lap_all: List[Dict[str, Any]], session_time: float, keep: Option
     """One snapshot of the field; cars not in the session are zeroed, missing slots too.
     Slots in `keep` (moving ghosts, which the game marks inactive) are kept regardless."""
     cars = []
-    for index in range(GRID_SIZE):
+    for index in range(NUM_CARS):
         lap = lap_all[index] if index < len(lap_all) else None
         if lap is None or (lap.get("result_status") in _SKIPPED_RESULT_STATUS and index not in (keep or ())):
             cars.append([0, 0, 0])

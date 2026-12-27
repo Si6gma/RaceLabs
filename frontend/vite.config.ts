@@ -8,22 +8,22 @@ export default defineConfig(({ mode }) => {
   const target = loadEnv(mode, process.cwd(), '').VITE_PROXY_TARGET || 'http://localhost:8000'
   const wsTarget = target.replace(/^http/, 'ws')
   return {
-  plugins: [react()],
-  resolve: {
-    alias: {
-      '@': path.resolve(__dirname, './src'),
+    plugins: [react()],
+    resolve: {
+      alias: {
+        '@': path.resolve(__dirname, './src'),
+      },
     },
-  },
-  server: {
-    port: 5173,
-    proxy: {
-      '/api': { target, changeOrigin: true },
-      '/ws': { target: wsTarget, ws: true, changeOrigin: true },
+    server: {
+      port: 5173,
+      proxy: {
+        '/api': { target, changeOrigin: true },
+        '/ws': { target: wsTarget, ws: true, changeOrigin: true },
+      },
     },
-  },
-  build: {
-    outDir: 'dist',
-    sourcemap: true,
-  },
+    build: {
+      outDir: 'dist',
+      sourcemap: true,
+    },
   }
 })

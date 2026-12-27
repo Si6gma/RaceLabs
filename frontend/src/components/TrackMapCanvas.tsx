@@ -1,7 +1,10 @@
 import { memo, useRef, useEffect } from 'react';
 import trackOutlines from '@/data/track_outlines.json';
+import { teamColor } from '@/utils/teams';
+import type { DrsZone } from '@/utils/sectorLines';
 
 type Pt = [number, number];
+type Ctx = CanvasRenderingContext2D;
 
 interface TrackOutline {
   name: string;
@@ -12,18 +15,10 @@ interface TrackOutline {
 
 const outlines = trackOutlines as unknown as Record<string, TrackOutline>;
 
-import { teamColor } from '@/utils/teams';
-import type { DrsZone } from '@/utils/sectorLines';
-
-// Centerline points between two lap fractions, for stroking a stretch of track.
-function centerlineSpan(centerline: Pt[], arcLengths: number[], t0: number, t1: number): Pt[] {
-  const pts: Pt[] = [interpCenterline(centerline, arcLengths, t0)];
-  for (let i = 0; i < centerline.length; i++) {
-    if (arcLengths[i] > t0 && arcLengths[i] < t1) pts.push(centerline[i]);
-  }
-  pts.push(interpCenterline(centerline, arcLengths, t1));
-  return pts;
-}
+const GREEN = '#00E85A';
+const LINE_COLOUR = '#9AACBE';
+// Drawn length of a DRS zone whose end is not known yet.
+const OPEN_ZONE_M = 120;
 
 interface Props {
   trackId?: number;
@@ -41,17 +36,7 @@ interface Props {
   drsZones?: DrsZone[];
 }
 
-// Nearest point on a polyline to p: used to stretch a sector line edge to edge.
-function nearest(poly: Pt[], p: Pt): Pt {
-  let best = poly[0], bestD = Infinity;
-  for (const q of poly) {
-    const d = (q[0] - p[0]) ** 2 + (q[1] - p[1]) ** 2;
-    if (d < bestD) { bestD = d; best = q; }
-  }
-  return best;
-}
-
-// ── geometry helpers ──────────────────────────────────────────────────────────
+// ── Geometry ──────────────────────────────────────────────────────────────────
 
 function bounds(pts: Pt[]) {
   let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
@@ -119,49 +104,209 @@ function interpCenterline(centerline: Pt[], arcLengths: number[], t: number): Pt
           centerline[lo][1] + (centerline[hi][1] - centerline[lo][1]) * f];
 }
 
-function strokePoly(ctx: CanvasRenderingContext2D, pts: Pt[]) {
+function tracePoly(ctx: CanvasRenderingContext2D, pts: Pt[]) {
   if (pts.length < 2) return;
   ctx.beginPath();
   ctx.moveTo(pts[0][0], pts[0][1]);
   for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
 }
 
-// ── component ─────────────────────────────────────────────────────────────────
-
-interface GeoCache {
-  trackId: number; W: number; H: number; dpr: number;
-  edgeRight: Pt[]; edgeLeft: Pt[]; centerline: Pt[]; arcLengths: number[];
+// Centerline points between two lap fractions, for stroking a stretch of track.
+function centerlineSpan(centerline: Pt[], arcLengths: number[], t0: number, t1: number): Pt[] {
+  const pts: Pt[] = [interpCenterline(centerline, arcLengths, t0)];
+  for (let i = 0; i < centerline.length; i++) {
+    if (arcLengths[i] > t0 && arcLengths[i] < t1) pts.push(centerline[i]);
+  }
+  pts.push(interpCenterline(centerline, arcLengths, t1));
+  return pts;
 }
 
-function TrackMap({
-  trackId,
-  trackLength,
-  playerCarIndex = 0,
-  allLapDistances,
-  carTeamIds,
-  posX = 0,
-  posZ = 0,
-  lapNumber,
-  sessionType,
-  sectorDistances,
-  drsZones,
-}: Props) {
+// Nearest point on a polyline to p: used to stretch a sector line edge to edge.
+function nearest(poly: Pt[], p: Pt): Pt {
+  let best = poly[0], bestD = Infinity;
+  for (const q of poly) {
+    const d = (q[0] - p[0]) ** 2 + (q[1] - p[1]) ** 2;
+    if (d < bestD) { bestD = d; best = q; }
+  }
+  return best;
+}
+
+// ── Drawing: known tracks ─────────────────────────────────────────────────────
+
+type TrackGeometry = ReturnType<typeof buildScreenGeometry>;
+
+function drawOutline(ctx: Ctx, geo: TrackGeometry) {
+  tracePoly(ctx, [...geo.edgeRight, ...[...geo.edgeLeft].reverse()]);
+  ctx.closePath();
+  ctx.fillStyle = '#141B24';
+  ctx.fill();
+
+  ctx.strokeStyle = '#3A4A5C';
+  ctx.lineWidth = 2;
+  ctx.lineCap = 'round';
+  tracePoly(ctx, geo.edgeRight); ctx.stroke();
+  tracePoly(ctx, geo.edgeLeft);  ctx.stroke();
+
+  // Start/finish line
+  tracePoly(ctx, [geo.edgeRight[0], geo.edgeLeft[0]]);
+  ctx.strokeStyle = '#ffffff';
+  ctx.stroke();
+}
+
+// A line across the track at centerline point `c`, labelled just outside one edge.
+function drawCrossLine(
+  ctx: Ctx, geo: TrackGeometry, c: Pt,
+  { colour, font, label, side, labelOffset }: {
+    colour: string; font: string; label: string; side: 'left' | 'right'; labelOffset: number;
+  },
+) {
+  const left = nearest(geo.edgeLeft, c);
+  const right = nearest(geo.edgeRight, c);
+  const [from, to] = side === 'left' ? [right, left] : [left, right];
+  tracePoly(ctx, [from, to]);
+  ctx.strokeStyle = colour;
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  const nx = to[0] - from[0], ny = to[1] - from[1];
+  const len = Math.hypot(nx, ny) || 1;
+  ctx.fillStyle = colour;
+  ctx.font = font;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, to[0] + (nx / len) * labelOffset, to[1] + (ny / len) * labelOffset);
+}
+
+// A green band along the centerline from the activation point to where cars close the
+// flap, fainter while that end is unknown.
+function drawDrsZones(ctx: Ctx, geo: TrackGeometry, zones: DrsZone[], trackLength: number) {
+  for (const zone of zones) {
+    const end = zone.end ?? Math.min(trackLength, zone.start + OPEN_ZONE_M);
+    const span = centerlineSpan(geo.centerline, geo.arcLengths, zone.start / trackLength, end / trackLength);
+    tracePoly(ctx, span);
+    ctx.strokeStyle = zone.end == null ? 'rgba(0,232,90,0.35)' : 'rgba(0,232,90,0.6)';
+    ctx.lineWidth = 6;
+    ctx.lineCap = 'butt';
+    ctx.stroke();
+    drawCrossLine(ctx, geo, span[0], {
+      colour: GREEN, font: '700 11px "Barlow Condensed", sans-serif', label: 'DRS', side: 'left', labelOffset: 14,
+    });
+  }
+}
+
+function drawSectorLines(ctx: Ctx, geo: TrackGeometry, sectors: [number | null, number | null], trackLength: number) {
+  sectors.forEach((distance, i) => {
+    if (distance == null) return;
+    drawCrossLine(ctx, geo, interpCenterline(geo.centerline, geo.arcLengths, distance / trackLength), {
+      colour: LINE_COLOUR, font: '600 12px "Barlow Condensed", sans-serif', label: `S${i + 1}`, side: 'right', labelOffset: 12,
+    });
+  });
+}
+
+function drawDot(ctx: Ctx, [x, y]: Pt, radius: number, colour: string) {
+  ctx.beginPath();
+  ctx.arc(x, y, radius, 0, Math.PI * 2);
+  ctx.fillStyle = colour;
+  ctx.fill();
+}
+
+function drawCars(ctx: Ctx, geo: TrackGeometry, lapDistances: number[], trackLength: number, teams: number[] | undefined, viewedCar: number) {
+  lapDistances.forEach((distance, i) => {
+    if (distance <= 0) return;
+    const at = interpCenterline(geo.centerline, geo.arcLengths, distance / trackLength);
+    const colour = teamColor(teams?.[i]);
+    if (i === viewedCar) {
+      // Orange ring: the one colour on the page that means "you"
+      ctx.beginPath();
+      ctx.arc(at[0], at[1], 10, 0, Math.PI * 2);
+      ctx.strokeStyle = '#FF7A1A';
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+      drawDot(ctx, at, 6, colour);
+    } else {
+      drawDot(ctx, at, 5, colour);
+      ctx.strokeStyle = '#07090C';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
+  });
+}
+
+// ── Drawing: tracks without an outline ────────────────────────────────────────
+
+const emptyBounds = () => ({ minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity });
+
+// The driven line so far: the previous lap dimmed, this lap on top with its last stretch highlighted.
+function drawDrivenLine(
+  ctx: Ctx, W: number, H: number,
+  current: Pt[], previous: Pt[], extent: ReturnType<typeof emptyBounds>, position: Pt,
+) {
+  if (current.length + previous.length < 2) {
+    ctx.fillStyle = LINE_COLOUR;
+    ctx.font = '600 14px "Barlow Condensed", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('Waiting for position data', W / 2, H / 2 + 5);
+    return;
+  }
+
+  // The bounds restart with each lap, so they can be empty while the previous lap still shows.
+  const { minX, maxX, minZ, maxZ } = Number.isFinite(extent.minX) ? extent : { minX: 0, maxX: 1, minZ: 0, maxZ: 1 };
+  const pad = 10;
+  const rangeX = maxX - minX || 1;
+  const rangeZ = maxZ - minZ || 1;
+  const scale = Math.min((W - pad * 2) / rangeX, (H - pad * 2) / rangeZ);
+  const offX = (W - rangeX * scale) / 2 - minX * scale;
+  const offZ = (H - rangeZ * scale) / 2 - minZ * scale;
+  const toScreen = ([x, z]: Pt): Pt => [x * scale + offX, z * scale + offZ];
+
+  if (previous.length >= 2) {
+    tracePoly(ctx, previous.map(toScreen));
+    ctx.strokeStyle = '#1A2840';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  }
+  if (current.length >= 2) {
+    tracePoly(ctx, current.map(toScreen));
+    ctx.strokeStyle = '#1166FF';
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+    const recent = current.slice(-80).map(toScreen);
+    ctx.lineWidth = 2;
+    for (let i = 1; i < recent.length; i++) {
+      tracePoly(ctx, [recent[i - 1], recent[i]]);
+      ctx.strokeStyle = `rgba(0,229,255,${(i / recent.length) * 0.9})`;
+      ctx.stroke();
+    }
+  }
+  if (position[0] !== 0 || position[1] !== 0) {
+    const at = toScreen(position);
+    drawDot(ctx, at, 7, 'rgba(255,107,0,0.3)');
+    drawDot(ctx, at, 4, '#ff6b00');
+  }
+}
+
+// ── Component ─────────────────────────────────────────────────────────────────
+
+interface GeoCache extends TrackGeometry { trackId: number }
+
+function TrackMapCanvas(props: Props) {
+  const { trackId, trackLength, playerCarIndex, allLapDistances, carTeamIds, posX, posZ, lapNumber, sessionType } = props;
   const canvasRef  = useRef<HTMLCanvasElement>(null);
   const needsDraw  = useRef(true);
   const geoCache   = useRef<GeoCache | null>(null);
 
-  // Live-trace state (fallback for missing tracks)
+  // The driven line, for tracks without an outline
   const traceCurrentRef = useRef<Pt[]>([]);
   const tracePrevRef    = useRef<Pt[]>([]);
   const lastLapRef      = useRef<number | undefined>(undefined);
   const lastTrackRef    = useRef<number | undefined>(undefined);
   const lastSessRef     = useRef<number | undefined>(undefined);
-  const traceBounds     = useRef({ minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity });
+  const traceBounds     = useRef(emptyBounds());
 
-  const propsRef = useRef({ trackId, trackLength, playerCarIndex, allLapDistances, carTeamIds, posX, posZ, lapNumber, sessionType, sectorDistances, drsZones });
-  propsRef.current = { trackId, trackLength, playerCarIndex, allLapDistances, carTeamIds, posX, posZ, lapNumber, sessionType, sectorDistances, drsZones };
+  // The draw loop outlives renders, so it reads the latest props through a ref.
+  const propsRef = useRef(props);
+  propsRef.current = props;
 
-  // ── rAF draw loop ────────────────────────────────────────────────────────────
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -174,16 +319,14 @@ function TrackMap({
       if (!ctx) return;
 
       const dpr  = window.devicePixelRatio || 1;
-      const rect = canvas.getBoundingClientRect();
-      if (rect.width === 0 || rect.height === 0) return;
-      const W = rect.width, H = rect.height;
+      const { width: W, height: H } = canvas.getBoundingClientRect();
+      if (W === 0 || H === 0) return;
 
-      // Resize canvas only when CSS dimensions or DPR actually change
       if (W !== lastW || H !== lastH || dpr !== lastDpr) {
         lastW = W; lastH = H; lastDpr = dpr;
         canvas.width  = W * dpr;
         canvas.height = H * dpr;
-        geoCache.current = null; // canvas changed → rebuild geometry
+        geoCache.current = null;
       }
 
       // Reset transform before clearing so clearRect always covers the full canvas
@@ -191,177 +334,22 @@ function TrackMap({
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-      const { trackId: tid, trackLength: tlen, playerCarIndex: pci, allLapDistances: dists, carTeamIds: teams, posX: px, posZ: pz, sectorDistances: sectors, drsZones: zones } = propsRef.current;
-      const outline = tid !== undefined ? outlines[String(tid)] : undefined;
-
-      if (outline) {
-        // ── Rebuild geometry cache when track or canvas changes ───────────────
-        const cache = geoCache.current;
-        if (!cache || cache.trackId !== tid || cache.W !== W || cache.H !== H || cache.dpr !== dpr) {
-          const g = buildScreenGeometry(outline, W, H);
-          geoCache.current = { trackId: tid as number, W, H, dpr, ...g };
-        }
-        const geo = geoCache.current!;
-
-        // Fill between edges
-        ctx.beginPath();
-        ctx.moveTo(geo.edgeRight[0][0], geo.edgeRight[0][1]);
-        for (let i = 1; i < geo.edgeRight.length; i++) ctx.lineTo(geo.edgeRight[i][0], geo.edgeRight[i][1]);
-        for (let i = geo.edgeLeft.length - 1; i >= 0; i--) ctx.lineTo(geo.edgeLeft[i][0], geo.edgeLeft[i][1]);
-        ctx.closePath();
-        ctx.fillStyle = '#141B24';
-        ctx.fill();
-
-        // Edge strokes
-        ctx.strokeStyle = '#3A4A5C';
-        ctx.lineWidth = 2;
-        ctx.lineCap = 'round';
-        strokePoly(ctx, geo.edgeRight); ctx.stroke();
-        strokePoly(ctx, geo.edgeLeft);  ctx.stroke();
-
-        // Start/finish line
-        ctx.beginPath();
-        ctx.moveTo(geo.edgeRight[0][0], geo.edgeRight[0][1]);
-        ctx.lineTo(geo.edgeLeft[0][0],  geo.edgeLeft[0][1]);
-        ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 2;
-        ctx.stroke();
-
-        // DRS zones: a green band along the centerline from the activation
-        // point to where cars close it, with a tick at the activation point.
-        if (zones && tlen && tlen > 0) {
-          for (const zone of zones) {
-            const t0 = zone.start / tlen;
-            const t1 = (zone.end ?? Math.min(tlen, zone.start + 120)) / tlen;
-            const span = centerlineSpan(geo.centerline, geo.arcLengths, t0, t1);
-            ctx.beginPath();
-            ctx.moveTo(span[0][0], span[0][1]);
-            for (let i = 1; i < span.length; i++) ctx.lineTo(span[i][0], span[i][1]);
-            ctx.strokeStyle = zone.end == null ? 'rgba(0,232,90,0.35)' : 'rgba(0,232,90,0.6)';
-            ctx.lineWidth = 6;
-            ctx.lineCap = 'butt';
-            ctx.stroke();
-            const c = span[0];
-            const a = nearest(geo.edgeLeft, c);
-            const b = nearest(geo.edgeRight, c);
-            ctx.beginPath();
-            ctx.moveTo(a[0], a[1]);
-            ctx.lineTo(b[0], b[1]);
-            ctx.strokeStyle = '#00E85A';
-            ctx.lineWidth = 2;
-            ctx.stroke();
-            const nx = a[0] - b[0], ny = a[1] - b[1];
-            const len = Math.hypot(nx, ny) || 1;
-            ctx.fillStyle = '#00E85A';
-            ctx.font = '700 11px "Barlow Condensed", sans-serif';
-            ctx.textAlign = 'center';
-            ctx.textBaseline = 'middle';
-            ctx.fillText('DRS', a[0] + (nx / len) * 14, a[1] + (ny / len) * 14);
-          }
-        }
-
-        // Sector lines, edge to edge, once the boundaries have been learned
-        if (sectors && tlen && tlen > 0) {
-          sectors.forEach((dist, i) => {
-            if (dist == null) return;
-            const c = interpCenterline(geo.centerline, geo.arcLengths, dist / tlen);
-            const a = nearest(geo.edgeLeft, c);
-            const b = nearest(geo.edgeRight, c);
-            ctx.beginPath();
-            ctx.moveTo(a[0], a[1]);
-            ctx.lineTo(b[0], b[1]);
-            ctx.strokeStyle = '#9AACBE';
-            ctx.lineWidth = 2;
-            ctx.stroke();
-            // Label just off the outside of the line
-            const nx = b[0] - a[0], ny = b[1] - a[1];
-            const len = Math.hypot(nx, ny) || 1;
-            ctx.fillStyle = '#9AACBE';
-            ctx.font = '600 12px "Barlow Condensed", sans-serif';
-            ctx.textAlign = 'center';
-            ctx.textBaseline = 'middle';
-            ctx.fillText(`S${i + 1}`, b[0] + (nx / len) * 12, b[1] + (ny / len) * 12);
-          });
-        }
-
-        // Car dots (positioned by lap_distance along screen-space centerline)
-        if (dists && tlen && tlen > 0) {
-          for (let i = 0; i < dists.length; i++) {
-            if (dists[i] <= 0) continue;
-            const t = Math.max(0, Math.min(1, dists[i] / tlen));
-            const [sx, sy] = interpCenterline(geo.centerline, geo.arcLengths, t);
-            const isPlayer = i === pci;
-            const color = teamColor(teams?.[i] as number | undefined);
-
-            if (isPlayer) {
-              // Orange ring: the one colour on the page that means "you"
-              ctx.beginPath();
-              ctx.arc(sx, sy, 10, 0, Math.PI * 2);
-              ctx.strokeStyle = '#FF7A1A';
-              ctx.lineWidth = 2.5;
-              ctx.stroke();
-              ctx.beginPath();
-              ctx.arc(sx, sy, 6, 0, Math.PI * 2);
-              ctx.fillStyle = color;
-              ctx.fill();
-            } else {
-              ctx.beginPath();
-              ctx.arc(sx, sy, 5, 0, Math.PI * 2);
-              ctx.fillStyle = color;
-              ctx.fill();
-              ctx.strokeStyle = '#07090C';
-              ctx.lineWidth = 1.5;
-              ctx.stroke();
-            }
-          }
-        }
-
-      } else {
-        // ── Live-trace fallback ───────────────────────────────────────────────
-        const current = traceCurrentRef.current;
-        const previous = tracePrevRef.current;
-
-        if (current.length + previous.length < 2) {
-          ctx.fillStyle = '#9AACBE';
-          ctx.font = '600 14px "Barlow Condensed", sans-serif';
-          ctx.textAlign = 'center';
-          ctx.fillText('Waiting for position data', W / 2, H / 2 + 5);
-          return;
-        }
-
-        const b = traceBounds.current;
-        const pad = 10;
-        const rangeX = (b.maxX === -Infinity ? 1 : b.maxX) - (b.minX === Infinity ? 0 : b.minX) || 1;
-        const rangeZ = (b.maxZ === -Infinity ? 1 : b.maxZ) - (b.minZ === Infinity ? 0 : b.minZ) || 1;
-        const sc = Math.min((W - pad * 2) / rangeX, (H - pad * 2) / rangeZ);
-        const ox = (W - rangeX * sc) / 2 - (b.minX === Infinity ? 0 : b.minX) * sc;
-        const oz = (H - rangeZ * sc) / 2 - (b.minZ === Infinity ? 0 : b.minZ) * sc;
-        const ts = ([x, z]: Pt): Pt => [x * sc + ox, z * sc + oz];
-
-        if (previous.length >= 2) {
-          strokePoly(ctx, previous.map(ts));
-          ctx.strokeStyle = '#1A2840'; ctx.lineWidth = 2; ctx.stroke();
-        }
-        if (current.length >= 2) {
-          strokePoly(ctx, current.map(ts));
-          ctx.strokeStyle = '#1166FF'; ctx.lineWidth = 2.5; ctx.stroke();
-          const recent = current.slice(-80).map(ts);
-          for (let i = 1; i < recent.length; i++) {
-            ctx.beginPath();
-            ctx.moveTo(recent[i-1][0], recent[i-1][1]);
-            ctx.lineTo(recent[i][0],   recent[i][1]);
-            ctx.strokeStyle = `rgba(0,229,255,${(i / recent.length) * 0.9})`;
-            ctx.lineWidth = 2; ctx.stroke();
-          }
-        }
-        if (px !== 0 || pz !== 0) {
-          const [cx, cy] = ts([px, pz]);
-          ctx.beginPath(); ctx.arc(cx, cy, 7, 0, Math.PI * 2);
-          ctx.fillStyle = 'rgba(255,107,0,0.3)'; ctx.fill();
-          ctx.beginPath(); ctx.arc(cx, cy, 4, 0, Math.PI * 2);
-          ctx.fillStyle = '#ff6b00'; ctx.fill();
-        }
+      const p = propsRef.current;
+      const outline = p.trackId !== undefined ? outlines[String(p.trackId)] : undefined;
+      if (p.trackId === undefined || !outline) {
+        drawDrivenLine(ctx, W, H, traceCurrentRef.current, tracePrevRef.current, traceBounds.current, [p.posX ?? 0, p.posZ ?? 0]);
+        return;
       }
+
+      if (geoCache.current?.trackId !== p.trackId) {
+        geoCache.current = { trackId: p.trackId, ...buildScreenGeometry(outline, W, H) };
+      }
+      const geo = geoCache.current;
+      drawOutline(ctx, geo);
+      if (!p.trackLength || p.trackLength <= 0) return;
+      if (p.drsZones) drawDrsZones(ctx, geo, p.drsZones, p.trackLength);
+      if (p.sectorDistances) drawSectorLines(ctx, geo, p.sectorDistances, p.trackLength);
+      if (p.allLapDistances) drawCars(ctx, geo, p.allLapDistances, p.trackLength, p.carTeamIds, p.playerCarIndex ?? 0);
     };
 
     const loop = () => {
@@ -382,9 +370,9 @@ function TrackMap({
     return () => { cancelAnimationFrame(rafId); resized.disconnect(); document.removeEventListener('visibilitychange', onVis); };
   }, []);
 
-  // ── React effect: update live-trace data + mark dirty ─────────────────────
+  // Extend the driven line and ask for a redraw
   useEffect(() => {
-    const { trackId: tid, sessionType: st, lapNumber: ln, posX: px, posZ: pz } = propsRef.current;
+    const { trackId: tid, sessionType: st, lapNumber: ln, posX: px = 0, posZ: pz = 0 } = propsRef.current;
     const hasBaked = tid !== undefined && outlines[String(tid)] !== undefined;
 
     if (hasBaked) {
@@ -397,7 +385,7 @@ function TrackMap({
     if (trackChanged || sessChanged) {
       traceCurrentRef.current = [];
       tracePrevRef.current    = [];
-      traceBounds.current     = { minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity };
+      traceBounds.current     = emptyBounds();
     }
     lastTrackRef.current = tid;
     lastSessRef.current  = st;
@@ -405,7 +393,7 @@ function TrackMap({
     if (ln !== undefined && lastLapRef.current !== undefined && ln !== lastLapRef.current && traceCurrentRef.current.length > 0) {
       tracePrevRef.current    = traceCurrentRef.current;
       traceCurrentRef.current = [];
-      traceBounds.current     = { minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity };
+      traceBounds.current     = emptyBounds();
     }
     lastLapRef.current = ln;
 
@@ -425,4 +413,4 @@ function TrackMap({
   );
 }
 
-export const MiniTrackMapMemo = memo(TrackMap);
+export default memo(TrackMapCanvas);

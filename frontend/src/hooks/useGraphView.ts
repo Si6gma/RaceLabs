@@ -1,7 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-
-// Graph padding must match TelemetryGraphCanvas so cursor maths line up.
-const GRAPH_PAD = { left: 50, right: 60 };
+import { GRAPH_PAD } from '@/components/TelemetryGraphCanvas';
 
 // The trace's cursor and zoom: hover to read, click to lock, wheel to zoom, drag to pan.
 // Starts over whenever `resetKey` changes.

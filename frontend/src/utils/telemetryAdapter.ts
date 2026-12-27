@@ -1,9 +1,9 @@
 import type { ImportedLap, TelemetrySample } from '@/types/telemetry';
 
-/**
- * Unified flat telemetry point format.
- * Both live frames (via UDP) and imported samples (from DB) normalize to this.
- */
+/** Rev limit of the F1 23 power units, for when the car status has not said. */
+export const DEFAULT_REDLINE = 13000;
+
+/** One sample of a stored lap, with every channel filled in. */
 export interface TelemetryPoint {
   speed_kmh: number;
   throttle: number;
@@ -20,13 +20,8 @@ export interface TelemetryPoint {
   lap_time?: number;
   sector: number;
   cumulative_distance: number;
-  /** Monotonic timestamp in seconds (e.g. performance.now()/1000). Used for time-based graphs. */
-  timestamp?: number;
 }
 
-/**
- * Normalize imported CSV samples (already mostly flat) to TelemetryPoint.
- */
 export function normalizeImportedSamples(samples: TelemetrySample[]): TelemetryPoint[] {
   return samples.map(s => ({
     speed_kmh: s.speed_kmh ?? 0,

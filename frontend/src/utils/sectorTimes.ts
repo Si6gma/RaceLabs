@@ -92,8 +92,7 @@ export class SectorTracker {
       } else if (done === 2 && car.last_lap_time_ms > 0) {
         this.lastLap.set(idx, { ms: car.last_lap_time_ms, colour: 'none' });
       }
-      // The sector row starts the new lap empty; the finished lap's time
-      // carries the story from here.
+      // The sector row starts the new lap empty.
       if (done === 2) {
         this.latest.set(idx, [null, null, null]);
         return;
@@ -123,7 +122,7 @@ export class SectorTracker {
     return this.lastLap.get(carIdx) ?? null;
   }
 
-  // The other car's time minus ours on our most recent completed lap, or null
+  // The other car's time minus the viewed car's on the latest lap the viewed car completed, or null
   // until both have finished that lap. Positive means they were slower.
   paceDeltaFor(carIdx: number, otherIdx: number): { lap: number; ms: number } | null {
     const mine = this.lapTimes.get(carIdx);

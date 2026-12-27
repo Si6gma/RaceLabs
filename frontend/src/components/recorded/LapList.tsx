@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import { Download, Pencil, Play, Trash2 } from 'lucide-react';
 import type { RecordedSession } from '@/hooks/useRecordedSession';
 import { pressable } from '@/utils/pressable';
-import { PURPLE, RIVAL_BLUE, lapTime, sectorTime, type LapLabels, type LoadedLap } from '@/utils/lapLabels';
+import { formatSectorTime, formatTime } from '@/utils/formatters';
+import { PURPLE, RIVAL_BLUE, type LapLabels, type LoadedLap } from '@/utils/lapLabels';
 
 interface Props {
   session: RecordedSession;
@@ -114,11 +115,11 @@ export default function LapList({
                   className={`font-telemetry text-[16px] font-semibold tabular-nums leading-none ${meta.valid ? '' : 'line-through'}`}
                   style={{ color: isBest ? PURPLE : meta.valid ? '#E8EEF4' : '#9AACBE' }}
                 >
-                  {lapTime(meta.lap_time_ms)}
+                  {formatTime(meta.lap_time_ms)}
                 </span>
                 {!!(meta.sector1_ms || meta.sector2_ms || meta.sector3_ms) && (
                   <span className="font-telemetry text-[12px] tabular-nums leading-none text-motorsport-muted">
-                    {[meta.sector1_ms, meta.sector2_ms, meta.sector3_ms].map(sectorTime).join('  ')}
+                    {[meta.sector1_ms, meta.sector2_ms, meta.sector3_ms].map(formatSectorTime).join('  ')}
                   </span>
                 )}
               </span>

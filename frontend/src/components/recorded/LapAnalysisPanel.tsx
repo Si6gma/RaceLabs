@@ -1,8 +1,8 @@
 import { CHANNELS } from '@/components/TelemetryGraphCanvas';
 import { speedLabel, speedValue, useSettings } from '@/stores/settingsStore';
 import type { LapAnalysis } from '@/utils/lapAnalysis';
-import { MAX_SELECTED, PURPLE, RIVAL_BLUE, lapTime, type LapLabels, type LoadedLap } from '@/utils/lapLabels';
-import { formatTime } from '@/utils/formatters';
+import { MAX_SELECTED, PURPLE, RIVAL_BLUE, type LapLabels, type LoadedLap } from '@/utils/lapLabels';
+import { formatDistance, formatTime } from '@/utils/formatters';
 import type { GridLap, ReplayField } from '@/stores/replayStore';
 import ResultsTable from './ResultsTable';
 
@@ -53,7 +53,7 @@ export default function LapAnalysisPanel({ laps, labels, analysis, field, grid, 
                     {delta == null ? '' : delta === 0 ? 'fastest' : `+${(delta / 1000).toFixed(3)}`}
                   </span>
                   <span className={`font-telemetry text-[20px] font-bold tabular-nums leading-none ${meta.valid ? 'text-motorsport-text' : 'text-motorsport-muted line-through'}`}>
-                    {lapTime(meta.lap_time_ms)}
+                    {formatTime(meta.lap_time_ms)}
                   </span>
                 </span>
               </div>
@@ -176,7 +176,7 @@ function CornersTable({ laps, labels, analysis }: CompareProps) {
             return (
               <tr key={k} className="border-t border-motorsport-border/50 align-top">
                 <td className="font-telemetry text-[12px] tabular-nums text-motorsport-muted py-[3px] whitespace-nowrap">
-                  {c.distance >= 1000 ? `${(c.distance / 1000).toFixed(2)} km` : `${Math.round(c.distance)} m`}
+                  {formatDistance(c.distance)}
                 </td>
                 {rows.map((r, i) => {
                   const brakeDiff = r.brakeOn != null && refBrake != null && i > 0 ? r.brakeOn - refBrake : null;

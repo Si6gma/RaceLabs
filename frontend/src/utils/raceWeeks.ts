@@ -28,7 +28,7 @@ export function groupWeeks(sessions: ImportedSession[]): Week[] {
   return weeks.reverse();
 }
 
-// A race that stopped before its last lap, or a session we only caught part of.
+// A race that stopped before its last lap, or a session recorded only in part.
 export function sessionIsPartial(s: ImportedSession): boolean {
   const planned = Number(s.extra_data?.total_laps ?? 0);
   return s.source === 'live' && s.session_type.startsWith('Race') && planned > 0 && s.lap_count < planned;

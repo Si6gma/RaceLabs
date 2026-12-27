@@ -12,7 +12,7 @@ export interface TelemetryFrame {
   session?: SessionData;
   all_lap_distances?: number[];
   car_team_ids?: number[];
-  // Per-car arrays (all 22 slots) for spectating other cars in a multiplayer session
+  // Every car's data by slot, for viewing cars other than the player's
   motion_all?: MotionData[];
   lap_all?: LapData[];
   telemetry_all?: CarTelemetry[];
@@ -31,7 +31,6 @@ export interface ParticipantInfo {
 }
 
 export interface MotionData {
-  speed: number;
   world_pos_x: number;
   world_pos_y: number;
   world_pos_z: number;
@@ -41,7 +40,6 @@ export interface MotionData {
   yaw: number;
   pitch: number;
   roll: number;
-  wheel_speed: number[];
 }
 
 export interface LapData {
@@ -87,14 +85,8 @@ export interface CarStatus {
   fuel_capacity: number;
   fuel_remaining_laps: number;
   drs_allowed: number;
-  tyres_wear: number[];
   tyre_compound: number;
   tyres_age_laps: number;
-  front_left_wing_damage: number;
-  front_right_wing_damage: number;
-  rear_wing_damage: number;
-  engine_damage: number;
-  gearbox_damage: number;
   ers_store_energy: number;
   ers_deploy_mode: number;
   ers_harvested_this_lap_mguk: number;
@@ -142,26 +134,12 @@ export interface SessionSummary {
   weather: number;
   track_temp: number;
   air_temp: number;
-  lap_count: number;
   recorded_laps: number;
   is_active: boolean;
   /** Sector 1 and 2 end in metres for the current track, as far as the backend knows. */
   sector_bounds?: [number | null, number | null];
   drs_zones?: Array<{ start: number; end: number | null }>;
 }
-
-export interface LapSummary {
-  lap_number: number;
-  lap_time_ms: number;
-  sector1_ms: number;
-  sector2_ms: number;
-  valid: boolean;
-  frame_count: number;
-}
-
-export type TelemetryChannel = 'live' | 'replay' | 'session';
-
-// Imported Session Types
 
 export interface ImportedSession {
   id: string;
@@ -178,7 +156,6 @@ export interface ImportedSession {
   lap_count: number;
   best_lap_time_ms?: number;
   status: string;
-  metadata?: Record<string, any>;
   extra_data?: Record<string, any>;
 }
 
@@ -230,9 +207,8 @@ export interface TelemetrySample {
 }
 
 export interface ImportProgress {
-  status: 'validating' | 'parsing' | 'normalizing' | 'storing' | 'complete' | 'error';
+  status: 'importing' | 'complete';
   progress: number;
   message: string;
-  session_id?: string;
   session?: ImportedSession;
 }

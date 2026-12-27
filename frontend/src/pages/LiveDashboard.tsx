@@ -1,6 +1,6 @@
-import { memo, useEffect } from 'react';
+import { memo, useEffect, useRef } from 'react';
 import { useTelemetryStore } from '@/stores/telemetryStore';
-import { MiniTrackMapMemo } from '@/components/TrackMapCanvas';
+import TrackMapCanvas from '@/components/TrackMapCanvas';
 import DriverInputsPanel from '@/components/DriverInputsPanel';
 import TyreAnalytics from '@/components/TyreAnalytics';
 import TimingTower from '@/components/TimingTower';
@@ -9,7 +9,6 @@ import TelemetryTimeline from '@/components/TelemetryTimeline';
 import ReplayBar from '@/components/ReplayBar';
 import { useSettings } from '@/stores/settingsStore';
 import { SectorBoundaryLearner, DrsZoneLearner, type DrsZone } from '@/utils/sectorLines';
-import { useRef } from 'react';
 
 // What the side columns need to show every reading (the main row's min-height below),
 // plus the bars around them. The trace gives up its height before they are cut off,
@@ -69,7 +68,7 @@ function LiveDashboard() {
 
   sectorLearner.current.update(currentFrame?.lap_all, trackId);
   const sectorDistances = sectorLearner.current.distances();
-  drsLearner.current.update(currentFrame?.lap_all, currentFrame?.status_all, currentFrame?.telemetry_all, trackId);
+  drsLearner.current.update(currentFrame?.lap_all, currentFrame?.telemetry_all, trackId);
   const drsZones = drsLearner.current.zones();
 
   useEffect(() => {
@@ -81,7 +80,7 @@ function LiveDashboard() {
           const data = await res.json();
           if (data?.session_id) setSession(data);
         }
-      } catch { /* swallow */ }
+      } catch { /* the next poll tries again */ }
     };
     poll();
     const id = setInterval(poll, 5000);
@@ -93,10 +92,9 @@ function LiveDashboard() {
   return (
     <div className="h-full flex flex-col gap-px p-px overflow-y-auto bg-motorsport-border">
 
-      {/* ── Main row ── */}
       <div className="grid gap-px md:grid-cols-2 lg:flex lg:flex-1 lg:min-h-[578px]">
 
-        {/* Left: driver inputs hug their content; tyres take whatever is left */}
+        {/* Driver inputs take their content's height, tyres the rest */}
         <div className="grid gap-px lg:w-[300px] shrink-0" style={{ gridTemplateRows: 'auto 1fr' }}>
           <div className="min-h-0"><DriverInputsPanel /></div>
           <div className="min-h-0">
@@ -111,10 +109,9 @@ function LiveDashboard() {
           </div>
         </div>
 
-        {/* Center: Track Map */}
         <div className="h-[320px] md:col-span-2 md:order-first lg:order-none lg:h-auto lg:flex-1 min-w-0 telemetry-panel overflow-hidden">
-          <MiniTrackMapMemo
-            trackId={currentFrame?.session?.track_id}
+          <TrackMapCanvas
+            trackId={trackId}
             trackLength={currentFrame?.session?.track_length}
             playerCarIndex={viewedCarIndex}
             allLapDistances={currentFrame?.all_lap_distances}
@@ -128,17 +125,15 @@ function LiveDashboard() {
           />
         </div>
 
-        {/* Right: Timing (the rest) + ERS (just its numbers) */}
+        {/* ERS takes its content's height, timing the rest */}
         <div className="order-first md:order-none grid gap-px lg:w-[300px] shrink-0" style={{ gridTemplateRows: '1fr auto' }}>
           <div className="min-h-0"><TimingTower /></div>
           <div><ERSSuite /></div>
         </div>
       </div>
 
-      {/* ── Replay transport, only while a recording is playing ── */}
       {replayMode && <ReplayBar />}
 
-      {/* ── Telemetry Trace ── */}
       <div className="shrink-0" style={{ height: `clamp(${MIN_TRACE_HEIGHT}px, calc(100dvh - ${reserved}px), ${traceHeight}px)` }}>
         <TelemetryTimeline />
       </div>

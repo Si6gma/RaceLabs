@@ -57,22 +57,22 @@ export default function ImportModal() {
   const validateFile = useCallback(async (file: File) => {
     setValidating(true);
     setError(null);
-    
+
     try {
       const formData = new FormData();
       formData.append('file', file);
-      
+
       const res = await apiFetch(`${API_URL}/api/import/validate`, {
         method: 'POST',
         body: formData,
       });
-      
+
       if (res.status === 403) throw new Error(KEY_NEEDED);
       if (!res.ok) throw new Error(`Could not check the file (${res.status} ${res.statusText})`);
-      
+
       const data = await res.json();
       setValidation(data);
-      
+
       if (!data.valid) {
         setError(`Missing required columns: ${data.missing_required?.join(', ')}`);
       }
@@ -86,7 +86,7 @@ export default function ImportModal() {
   const handleDrop = useCallback((e: React.DragEvent) => {
     e.preventDefault();
     setIsDragging(false);
-    
+
     const dropped = e.dataTransfer.files[0];
     if (dropped && dropped.name.endsWith('.csv')) {
       setFile(dropped);
@@ -108,22 +108,22 @@ export default function ImportModal() {
 
   const handleImport = useCallback(async () => {
     if (!file || !validation?.valid) return;
-    
+
     setImporting(true);
-    setProgress({ status: 'validating', progress: 0, message: 'Importing laps, this can take a moment' });
-    
+    setProgress({ status: 'importing', progress: 0, message: 'Importing laps, this can take a moment' });
+
     try {
       const formData = new FormData();
       formData.append('file', file);
       if (sessionName) {
         formData.append('session_name', sessionName);
       }
-      
+
       const res = await apiFetch(`${API_URL}/api/import/csv`, {
         method: 'POST',
         body: formData,
       });
-      
+
       if (!res.ok) {
         const text = await res.text();
         let message = `Import failed: ${res.status} ${res.statusText}`;
@@ -131,13 +131,13 @@ export default function ImportModal() {
           const err = JSON.parse(text);
           if (err.detail) message = err.detail;
         } catch {
-          // ignore JSON parse error
+          // not JSON: the status line above says enough
         }
         throw new Error(message);
       }
-      
+
       const data = await res.json();
-      
+
       if (data.status === 'complete' && data.session) {
         setProgress({
           status: 'complete',
@@ -146,8 +146,6 @@ export default function ImportModal() {
           session: data.session,
         });
         addImportedSession(data.session);
-      } else if (data.status === 'error') {
-        throw new Error(data.message);
       }
     } catch (err: any) {
       setError(err.message || 'Import failed');
@@ -167,7 +165,6 @@ export default function ImportModal() {
         aria-modal="true"
         aria-label="Import telemetry"
       >
-        {/* Header */}
         <div className="flex items-center justify-between px-4 py-3 border-b border-motorsport-border">
           <div className="flex items-center gap-2">
             <FileUp className="w-4 h-4 text-motorsport-orange" />
@@ -183,7 +180,6 @@ export default function ImportModal() {
         </div>
 
         <div className="p-4 space-y-4">
-          {/* Drag & Drop Area */}
           {!file && (
             <div
               onDragOver={handleDragOver}
@@ -214,7 +210,6 @@ export default function ImportModal() {
             </div>
           )}
 
-          {/* File Selected */}
           {file && !progress && (
             <div className="space-y-4">
               <div className="flex items-center gap-3 p-3 bg-motorsport-surface/50 border border-motorsport-border">
@@ -233,7 +228,6 @@ export default function ImportModal() {
                 </button>
               </div>
 
-              {/* Validation Results */}
               {validating && (
                 <div className="flex items-center gap-2 text-sm text-motorsport-muted">
                   <Loader2 className="w-4 h-4 animate-spin" />
@@ -261,7 +255,6 @@ export default function ImportModal() {
                     </p>
                   )}
 
-                  {/* Session Name Input */}
                   {validation.valid && (
                     <div>
                       <label htmlFor="import-name" className="eng-label block mb-1.5">
@@ -278,7 +271,6 @@ export default function ImportModal() {
                     </div>
                   )}
 
-                  {/* Import Button */}
                   {validation.valid && (
                     <button
                       onClick={handleImport}
@@ -303,7 +295,6 @@ export default function ImportModal() {
             </div>
           )}
 
-          {/* Progress */}
           {progress && (
             <div className="space-y-3">
               <div className="flex items-center gap-2 text-sm text-motorsport-muted">
@@ -338,7 +329,6 @@ export default function ImportModal() {
             </div>
           )}
 
-          {/* Error */}
           {error && (
             <div className="flex items-start gap-2 p-3 bg-motorsport-red/5 border border-motorsport-red/20">
               <AlertTriangle className="w-4 h-4 text-motorsport-red shrink-0 mt-0.5" />
@@ -346,7 +336,6 @@ export default function ImportModal() {
             </div>
           )}
 
-          {/* Done Button */}
           {progress?.status === 'complete' && (
             <button
               onClick={handleClose}

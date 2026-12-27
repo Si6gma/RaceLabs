@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Pause, Play, X } from 'lucide-react';
 import { useReplay } from '@/stores/replayStore';
-import { formatTime } from '@/utils/formatters';
+import { formatSectorTime, formatTime } from '@/utils/formatters';
 
 const SPEEDS = [0.5, 1, 2, 4];
 
@@ -99,7 +99,7 @@ export default function ReplayBar() {
               <span className="font-telemetry text-[14px] tabular-nums text-motorsport-purple">{formatTime(hovered.timeMs)}</span>
             </div>
             <div className="font-telemetry text-[12px] tabular-nums text-motorsport-muted mt-1">
-              {hovered.sectorsMs.map(s => (s ? formatTime(s).replace(/^0:/, '') : '--.---')).join('   ')}
+              {hovered.sectorsMs.map(formatSectorTime).join('   ')}
             </div>
           </div>
         )}

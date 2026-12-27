@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import type { TelemetryPoint } from '@/utils/telemetryAdapter';
 import type { LapData, ParticipantInfo, TelemetryFrame } from '@/types/telemetry';
 import { useTelemetryStore, clearFrameHistory } from '@/stores/telemetryStore';
+import { DEFAULT_REDLINE } from '@/utils/telemetryAdapter';
 
 // Plays a recorded session back through the live page by feeding the store
 // the same frame shape the WebSocket would. Time runs on lap_time, so the
@@ -50,14 +51,14 @@ export interface ReplaySession {
 const RACE_TYPE_ID = 10;
 const PRACTICE_TYPE_ID = 1;
 
-function frameAt(frames: FieldFrame[], t: number): FieldFrame | null {
-  if (!frames.length) return null;
-  let lo = 0, hi = frames.length - 1;
+/** The first item whose time is not before `t`, or the last one; items are in time order. */
+function itemAt<T>(items: T[], timeOf: (item: T) => number, t: number): T {
+  let lo = 0, hi = items.length - 1;
   while (lo < hi) {
     const mid = (lo + hi) >> 1;
-    if (frames[mid].t < t) lo = mid + 1; else hi = mid;
+    if (timeOf(items[mid]) < t) lo = mid + 1; else hi = mid;
   }
-  return frames[lo];
+  return items[lo];
 }
 
 interface ReplayState {
@@ -79,20 +80,9 @@ interface ReplayState {
   tick: (dtMs: number) => boolean;
 }
 
-const DEFAULT_REDLINE = 13000;
-
-function sampleAt(samples: TelemetryPoint[], seconds: number): TelemetryPoint {
-  let lo = 0, hi = samples.length - 1;
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    if ((samples[mid].lap_time ?? 0) < seconds) lo = mid + 1; else hi = mid;
-  }
-  return samples[lo];
-}
-
 function buildFrame(session: ReplaySession, laps: ReplayLap[], lapIdx: number, intoLapMs: number): TelemetryFrame {
   const lap = laps[lapIdx];
-  const p = sampleAt(lap.samples, intoLapMs / 1000);
+  const p = itemAt(lap.samples, s => s.lap_time ?? 0, intoLapMs / 1000);
   const prev = laps[lapIdx - 1];
   const sector = p.sector ?? 0;
   const lapData = {
@@ -121,15 +111,13 @@ function buildFrame(session: ReplaySession, laps: ReplayLap[], lapIdx: number, i
     engine_temp: 0, tyres_pressure: [0, 0, 0, 0],
   };
   const motion = {
-    speed: p.speed_kmh / 3.6,
     // The adapter stores the game's Z (longitudinal) as world_position_y; undo that here.
     world_pos_x: p.world_position_x, world_pos_y: p.world_position_z, world_pos_z: p.world_position_y,
-    g_force_lat: p.gforce_lat, g_force_lon: 0, g_force_vert: 1, yaw: 0, pitch: 0, roll: 0, wheel_speed: [0, 0, 0, 0],
+    g_force_lat: p.gforce_lat, g_force_lon: 0, g_force_vert: 1, yaw: 0, pitch: 0, roll: 0,
   };
   const status = {
-    fuel_in_tank: 0, fuel_capacity: 0, fuel_remaining_laps: 0, drs_allowed: 0, tyres_wear: [0, 0, 0, 0],
-    tyre_compound: 0, tyres_age_laps: 0, front_left_wing_damage: 0, front_right_wing_damage: 0, rear_wing_damage: 0,
-    engine_damage: 0, gearbox_damage: 0, ers_store_energy: 0, ers_deploy_mode: 0,
+    fuel_in_tank: 0, fuel_capacity: 0, fuel_remaining_laps: 0, drs_allowed: 0,
+    tyre_compound: 0, tyres_age_laps: 0, ers_store_energy: 0, ers_deploy_mode: 0,
     ers_harvested_this_lap_mguk: 0, ers_harvested_this_lap_mguh: 0, ers_deployed_this_lap: 0, max_rpm: DEFAULT_REDLINE,
   };
   const damage = {
@@ -146,7 +134,7 @@ function buildFrame(session: ReplaySession, laps: ReplayLap[], lapIdx: number, i
   let participants: ParticipantInfo[] = [];
   if (field && lap.sessionTimeStart != null) {
     const fieldLap = field.laps.find(f => f.lap_number === lap.number);
-    const snap = fieldLap ? frameAt(fieldLap.frames, lap.sessionTimeStart + intoLapMs / 1000) : null;
+    const snap = fieldLap?.frames.length ? itemAt(fieldLap.frames, f => f.t, lap.sessionTimeStart + intoLapMs / 1000) : null;
     if (snap) {
       const grid = session.grid ?? [];
       lapAll = snap.cars.map(([dist, pos, lapNum], i) => {
@@ -211,7 +199,7 @@ export const useReplay = create<ReplayState>((set, get) => ({
       session_id: `replay-${session.id}`, track: session.name, track_id: session.trackId,
       session_type: session.sessionType, current_lap: laps[0]?.number ?? 0,
       best_lap_time: laps.length ? Math.min(...laps.map(l => l.timeMs)) : null,
-      total_laps: laps.length, weather: 0, track_temp: 0, air_temp: 0, lap_count: laps.length,
+      total_laps: laps.length, weather: 0, track_temp: 0, air_temp: 0,
       recorded_laps: 0, is_active: true,
     });
     set({ session, laps, offsets, playing: true, speed, t: 0 });

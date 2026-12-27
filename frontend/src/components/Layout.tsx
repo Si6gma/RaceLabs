@@ -11,7 +11,7 @@ const NAV = [
   { path: '/setup',    label: 'Config'   },
 ];
 
-// ── Status boxes: the same outlined-box language as DRS and ERS ──────────────
+// ── Status boxes, styled like the DRS and ERS boxes ──────────────────────────
 
 type GameStatus = 'offline' | 'no_game' | 'garage' | 'on_track';
 
@@ -118,7 +118,6 @@ const SessionStatusBoxMemo = memo(SessionStatusBox);
 const RaceControlBoxMemo = memo(RaceControlBox);
 const SessionBestBoxMemo = memo(SessionBestBox);
 
-// ── Layout ───────────────────────────────────────────────────────────────────
 
 export default function Layout({ children }: { children: React.ReactNode }) {
   const session    = useTelemetryStore(s => s.session);
@@ -152,7 +151,6 @@ export default function Layout({ children }: { children: React.ReactNode }) {
     <div className="h-dvh flex flex-col bg-motorsport-black overflow-hidden">
       <header className="bg-motorsport-charcoal border-b border-motorsport-border flex flex-wrap items-center gap-2 px-3 py-2 shrink-0 lg:h-12 lg:py-0 lg:px-4 lg:gap-y-0 lg:grid lg:grid-cols-[1fr_auto_1fr] lg:gap-x-3">
         <div className="contents lg:flex lg:items-center lg:gap-6 lg:min-w-0">
-        {/* Wordmark: the mark plus the name, and a way home */}
         <NavLink to="/" className="flex items-center gap-2 shrink-0 group" title="Live">
           <img src="/logo.svg" alt="" className="w-6 h-6" />
           <span className="hidden sm:inline text-[19px] font-bold tracking-wide text-motorsport-text leading-none group-hover:text-motorsport-orange transition-colors">
@@ -181,11 +179,11 @@ export default function Layout({ children }: { children: React.ReactNode }) {
           ))}
         </nav>
 
-        {/* Where we are, left with the tabs */}
+        {/* Track and session */}
         <SessionStatusBoxMemo track={session?.track} sessionType={session?.session_type} />
         </div>
 
-        {/* What race control is showing, dead centre */}
+        {/* Race control status */}
         <RaceControlBoxMemo />
 
         {/* Right: the session's fastest lap, then the recording switch */}

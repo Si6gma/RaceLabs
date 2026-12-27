@@ -249,7 +249,7 @@ export default function Recorded() {
         {selectedLaps.length > 0 && (
           <>
             <div className="telemetry-panel px-2 py-1.5">
-              <ZoomRangeBar total={1} zoomRange={view.zoomRange} onZoomChange={view.setZoomRange} />
+              <ZoomRangeBar zoomRange={view.zoomRange} onZoomChange={view.setZoomRange} />
             </div>
             <div className="telemetry-panel relative min-h-0 p-2">
               <TrackMapViewer laps={graphLaps} colouring={trackColouring} currentPoints={currentPoints} />

@@ -45,7 +45,7 @@ export function useRecordedSession(sessionId: string | undefined) {
           return { meta, samples: raw.ok ? onTrack(normalizeImportedSamples((await raw.json()).samples)) : [] };
         }));
         if (cancelled) return;
-        // Your laps in order, then the ghosts
+        // The player's laps in order, then the ghosts
         const ordered = [...loaded].sort((a, b) => Number(!!a.meta.ghost) - Number(!!b.meta.ghost) || a.meta.lap_number - b.meta.lap_number);
         setSession(data);
         setLaps(ordered);

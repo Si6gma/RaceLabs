@@ -15,7 +15,7 @@ function App() {
         <Route path="/recorded" element={<Recorded />} />
         <Route path="/recorded/:sessionId" element={<Recorded />} />
         <Route path="/setup" element={<SetupConfig />} />
-        {/* Old entry points: everything recorded now lives on one page */}
+        {/* Redirects for bookmarks to pages merged into Recorded */}
         <Route path="/compare" element={<Navigate to="/recorded" replace />} />
         <Route path="/sessions" element={<Navigate to="/recorded" replace />} />
         <Route path="/stats" element={<Navigate to="/recorded" replace />} />

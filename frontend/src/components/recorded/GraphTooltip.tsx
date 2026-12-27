@@ -1,5 +1,6 @@
 import { channelsIn } from '@/components/TelemetryGraphCanvas';
 import { useSettings } from '@/stores/settingsStore';
+import { formatDistance } from '@/utils/formatters';
 import type { TelemetryPoint } from '@/utils/telemetryAdapter';
 
 interface TooltipRow { lap: string; color: string; sample: TelemetryPoint | null }
@@ -20,14 +21,13 @@ export default function GraphTooltip({
   const chh = containerRef.current?.clientHeight ?? 400;
   const left = x + OFFSET + W > cw ? x - OFFSET - W : x + OFFSET;
   const top = Math.max(8, Math.min(chh - estH - 8, y - estH / 2));
-  const distLabel = distance >= 1000 ? `${(distance / 1000).toFixed(2)} km` : `${Math.round(distance)} m`;
 
   return (
     <div
       className="absolute pointer-events-none z-20 border border-motorsport-border-strong bg-motorsport-panel/95 shadow-panel-lg px-3 py-2.5"
       style={{ left, top, width: W }}
     >
-      <div className="font-telemetry text-[12px] tabular-nums text-motorsport-muted pb-1.5 mb-1.5 border-b border-motorsport-border">{distLabel}</div>
+      <div className="font-telemetry text-[12px] tabular-nums text-motorsport-muted pb-1.5 mb-1.5 border-b border-motorsport-border">{formatDistance(distance)}</div>
       <div className="flex flex-col gap-2">
         {channels.map(ch => (
           <div key={ch.key as string} className="flex flex-col gap-1">

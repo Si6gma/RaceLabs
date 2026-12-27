@@ -8,7 +8,7 @@ const idxAt = (lap: TelemetryPoint[], frac: number) =>
 
 // ── Delta time ───────────────────────────────────────────────────────────────
 // Seconds behind (+) or ahead (−) of the reference at each point of the lap.
-export function deltaTrace(ref: TelemetryPoint[], lap: TelemetryPoint[]): number[] {
+function deltaTrace(ref: TelemetryPoint[], lap: TelemetryPoint[]): number[] {
   const n = lap.length;
   const out = new Array<number>(n);
   for (let i = 0; i < n; i++) {
@@ -20,7 +20,7 @@ export function deltaTrace(ref: TelemetryPoint[], lap: TelemetryPoint[]): number
 
 // ── Segments (mini-sectors) ──────────────────────────────────────────────────
 // Time spent in each of n equal-distance slices, from lap_time at the slice edges.
-export function segmentTimes(lap: TelemetryPoint[], n: number): (number | null)[] {
+function segmentTimes(lap: TelemetryPoint[], n: number): (number | null)[] {
   if (lap.length < 2) return new Array(n).fill(null);
   const edge = (k: number) => lap[idxAt(lap, k / n)].lap_time;
   return Array.from({ length: n }, (_, k) => {
@@ -54,7 +54,7 @@ function smoothSpeed(lap: TelemetryPoint[]): number[] {
   return out;
 }
 
-export function detectCorners(ref: TelemetryPoint[]): Corner[] {
+function detectCorners(ref: TelemetryPoint[]): Corner[] {
   const v = smoothSpeed(ref);
   const n = v.length;
   const corners: Corner[] = [];
@@ -87,7 +87,7 @@ const BRAKE_LIFT_M = 30; // a release shorter than this is still the same brakin
 const LOOK_BACK = 150;   // samples to search before the apex for the braking point
 const LOOK_AHEAD = 200;  // samples to search after the apex for full throttle
 
-export function cornerMetrics(lap: TelemetryPoint[], corner: Corner): CornerMetrics {
+function cornerMetrics(lap: TelemetryPoint[], corner: Corner): CornerMetrics {
   const n = lap.length;
   const centre = Math.min(n - 1, corner.index);
   // The lap's own minimum near the reference apex
@@ -121,7 +121,7 @@ export interface LapStats {
   coastingPct: number;
 }
 
-export function lapStats(lap: TelemetryPoint[]): LapStats {
+function lapStats(lap: TelemetryPoint[]): LapStats {
   if (!lap.length) return { fullThrottlePct: 0, brakingPct: 0, coastingPct: 0 };
   let full = 0, braking = 0, coasting = 0;
   for (const p of lap) {

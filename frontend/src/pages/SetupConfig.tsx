@@ -3,8 +3,7 @@ import { apiFetch, getControlKey, setControlKey } from '@/utils/api';
 import { useSettings } from '@/stores/settingsStore';
 import LightsControl from '@/components/LightsControl';
 
-// Settings that live on this browser or on the server. Nothing here is decoration:
-// the control key decides who may press buttons, the rest changes how numbers read.
+// Server access (control key, backend status, lamps) and this browser's display preferences.
 export default function SetupConfig() {
   const settings = useSettings();
 
@@ -18,7 +17,7 @@ export default function SetupConfig() {
     fetch('/health').then(r => setBackendUp(r.ok)).catch(() => setBackendUp(false));
   }, []);
 
-  // Prove the key with a harmless write: an empty alias on a track id nobody uses.
+  // Checks the key with a write that changes nothing: an empty alias for an unused track id.
   const saveKey = async () => {
     setControlKey(key.trim());
     if (!key.trim()) { setKeyState('unknown'); return; }
@@ -32,7 +31,7 @@ export default function SetupConfig() {
 
   return (
     <div className="h-full flex flex-col lg:flex-row gap-px p-px overflow-y-auto lg:overflow-hidden bg-motorsport-border">
-      {/* ── Left: who may press the buttons, and whether the backend is there ── */}
+      {/* ── Left: access and backend status ── */}
       <div className="lg:w-[380px] shrink-0 flex flex-col gap-px lg:min-h-0 lg:overflow-y-auto">
         <div className="telemetry-panel p-4 flex flex-col gap-4">
           <div className="flex items-baseline justify-between">
@@ -82,7 +81,7 @@ export default function SetupConfig() {
         </div>
       </div>
 
-      {/* ── Right: how things read on this browser ── */}
+      {/* ── Right: display preferences ── */}
       <div className="lg:flex-1 min-w-0 telemetry-panel flex flex-col lg:min-h-0 shrink-0 lg:shrink lg:overflow-y-auto">
         <div className="px-4 py-3 border-b border-motorsport-border flex items-baseline justify-between">
           <span className="text-[16px] font-bold tracking-wide text-motorsport-text">Display</span>

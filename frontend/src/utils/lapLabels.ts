@@ -1,6 +1,5 @@
 import type { ImportedLap } from '@/types/telemetry';
 import type { TelemetryPoint } from '@/utils/telemetryAdapter';
-import { formatTime } from '@/utils/formatters';
 
 export const PURPLE = '#B388FF';
 // The time-trial rival's colour in lists and cards: apart from the lap palette and from orange.
@@ -22,14 +21,6 @@ export interface LapLabels {
   isRival: (meta: ImportedLap) => boolean;
   name: (meta: ImportedLap) => string;
   short: (meta: ImportedLap) => string;
-}
-
-export function lapTime(ms?: number): string {
-  return ms && ms > 0 ? formatTime(ms) : '--:--.---';
-}
-
-export function sectorTime(ms?: number): string {
-  return ms && ms > 0 ? formatTime(ms).replace(/^0:/, '') : '--.---';
 }
 
 // Time-trial ghosts carry no name, only a slot and a lap time. The slot with the

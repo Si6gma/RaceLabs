@@ -1,5 +1,6 @@
 import { memo, useEffect, useRef } from 'react';
 import { useSettings, speedValue } from '@/stores/settingsStore';
+import { formatDistance } from '@/utils/formatters';
 import { useTelemetryStore, getFrameHistory } from '@/stores/telemetryStore';
 
 interface DataPoint {
@@ -85,11 +86,9 @@ function draw(canvas: HTMLCanvasElement, data: DataPoint[]) {
   const gW = W - PAD.left - PAD.right;
   const gH = H - PAD.top  - PAD.bottom;
 
-  // Background
   ctx.fillStyle = '#0D1117';
   ctx.fillRect(0, 0, W, H);
 
-  // Subtle grid
   ctx.strokeStyle = GRID;
   ctx.lineWidth   = 1;
   const gridCols = 8;
@@ -101,7 +100,6 @@ function draw(canvas: HTMLCanvasElement, data: DataPoint[]) {
     ctx.stroke();
   }
 
-  // Band dividers
   ctx.strokeStyle = GRID_STRONG;
   ctx.lineWidth   = 1;
   for (const frac of DIVIDERS) {
@@ -145,7 +143,6 @@ function draw(canvas: HTMLCanvasElement, data: DataPoint[]) {
     return PAD.top + gH * ch.offset + gH * ch.scale * (1 - norm);
   };
 
-  // Draw channel traces
   for (const ch of CHANNELS) {
     ctx.strokeStyle = ch.color;
     ctx.lineWidth   = ch.key === 'speed' ? 2 : 1.5;
@@ -180,7 +177,7 @@ function draw(canvas: HTMLCanvasElement, data: DataPoint[]) {
   for (let i = 0; i <= ticks; i++) {
     const dist = xMin + (i / ticks) * xRange;
     const x    = PAD.left + (i / ticks) * gW;
-    ctx.fillText(dist >= 1000 ? `${(dist / 1000).toFixed(2)} km` : `${Math.round(dist)} m`, x, H - 8);
+    ctx.fillText(formatDistance(dist), x, H - 8);
   }
 
   // Y-axis speed labels (left)

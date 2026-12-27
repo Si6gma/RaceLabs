@@ -1,25 +1,25 @@
 import { useRef } from 'react';
 
 interface Props {
-  total: number;
+  /** Visible part of the lap, as fractions from 0 to 1. */
   zoomRange: [number, number];
   onZoomChange: (r: [number, number]) => void;
 }
 
-export default function ZoomRangeBar({ total, zoomRange, onZoomChange }: Props) {
+export default function ZoomRangeBar({ zoomRange, onZoomChange }: Props) {
   const trackRef = useRef<HTMLDivElement>(null);
   const dragging = useRef<'left' | 'right' | 'mid' | null>(null);
-  const dragStart = useRef({ x: 0, zoomRange: [0, total] as [number, number] });
+  const dragStart = useRef({ x: 0, zoomRange: [0, 1] as [number, number] });
 
   const [zStart, zEnd] = zoomRange;
-  const leftPct = (zStart / total) * 100;
-  const rightPct = (zEnd / total) * 100;
-  const isFullRange = zStart === 0 && zEnd === total;
+  const leftPct = zStart * 100;
+  const rightPct = zEnd * 100;
+  const isFullRange = zStart === 0 && zEnd === 1;
 
   const getT = (clientX: number) => {
     const rect = trackRef.current?.getBoundingClientRect();
     if (!rect) return 0;
-    return Math.max(0, Math.min(total, ((clientX - rect.left) / rect.width) * total));
+    return Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
   };
 
   const startDrag = (e: React.PointerEvent, which: 'left' | 'right' | 'mid') => {
@@ -42,11 +42,11 @@ export default function ZoomRangeBar({ total, zoomRange, onZoomChange }: Props) 
       } else {
         const rect = trackRef.current?.getBoundingClientRect();
         if (!rect) return;
-        const dx = ((ev.clientX - dragStart.current.x) / rect.width) * total;
+        const dx = (ev.clientX - dragStart.current.x) / rect.width;
         let ns = ds + dx;
         let ne = de + dx;
         if (ns < 0) { ns = 0; ne = span; }
-        if (ne > total) { ne = total; ns = total - span; }
+        if (ne > 1) { ne = 1; ns = 1 - span; }
         onZoomChange([ns, ne]);
       }
     };
@@ -68,7 +68,7 @@ export default function ZoomRangeBar({ total, zoomRange, onZoomChange }: Props) 
     let ns = t - span / 2;
     let ne = t + span / 2;
     if (ns < 0) { ns = 0; ne = span; }
-    if (ne > total) { ne = total; ns = total - span; }
+    if (ne > 1) { ne = 1; ns = 1 - span; }
     onZoomChange([ns, ne]);
   };
 

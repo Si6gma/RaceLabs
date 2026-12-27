@@ -1,5 +1,6 @@
 import { memo, useEffect, useRef } from 'react';
 import { speedLabel, speedValue, type SpeedUnit } from '@/stores/settingsStore';
+import { formatDistance } from '@/utils/formatters';
 import type { TelemetryPoint } from '@/utils/telemetryAdapter';
 
 export interface ChannelDef {
@@ -8,22 +9,20 @@ export interface ChannelDef {
   color: string;
   min: number;
   max: number;
-  scale: number;
-  offset: number;
   unit: string;
   transform?: (v: number) => number;
   decimals: number;
 }
 
 export const CHANNELS: ChannelDef[] = [
-  { key: 'speed_kmh', label: 'Speed', color: '#60a5fa', min: 0, max: 350, scale: 1.0, offset: 0, unit: ' km/h', decimals: 0 },
-  { key: 'rpm', label: 'RPM', color: '#c084fc', min: 0, max: 15000, scale: 1.0, offset: 0, unit: '', decimals: 0 },
-  { key: 'throttle', label: 'Throttle', color: '#4ade80', min: 0, max: 1, scale: 0.22, offset: 0.78, unit: '%', transform: v => v * 100, decimals: 0 },
-  { key: 'brake', label: 'Brake', color: '#f87171', min: 0, max: 1, scale: 0.22, offset: 0.78, unit: '%', transform: v => v * 100, decimals: 0 },
-  { key: 'steering', label: 'Steering', color: '#22d3ee', min: -1, max: 1, scale: 0.35, offset: 0.325, unit: '%', transform: v => v * 100, decimals: 0 },
-  { key: 'gear', label: 'Gear', color: '#fb923c', min: 0, max: 8, scale: 0.18, offset: 0.8, unit: '', decimals: 0 },
-  { key: 'gforce_lat', label: 'G-Force', color: '#e879f9', min: 0, max: 6, scale: 0.22, offset: 0, unit: 'G', decimals: 2 },
-  { key: 'delta_time', label: 'Delta', color: '#94a3b8', min: -5, max: 5, scale: 0.3, offset: 0.35, unit: 's', decimals: 3 },
+  { key: 'speed_kmh', label: 'Speed', color: '#60a5fa', min: 0, max: 350, unit: ' km/h', decimals: 0 },
+  { key: 'rpm', label: 'RPM', color: '#c084fc', min: 0, max: 15000, unit: '', decimals: 0 },
+  { key: 'throttle', label: 'Throttle', color: '#4ade80', min: 0, max: 1, unit: '%', transform: v => v * 100, decimals: 0 },
+  { key: 'brake', label: 'Brake', color: '#f87171', min: 0, max: 1, unit: '%', transform: v => v * 100, decimals: 0 },
+  { key: 'steering', label: 'Steering', color: '#22d3ee', min: -1, max: 1, unit: '%', transform: v => v * 100, decimals: 0 },
+  { key: 'gear', label: 'Gear', color: '#fb923c', min: 0, max: 8, unit: '', decimals: 0 },
+  { key: 'gforce_lat', label: 'G-Force', color: '#e879f9', min: 0, max: 6, unit: 'G', decimals: 2 },
+  { key: 'delta_time', label: 'Delta', color: '#94a3b8', min: -5, max: 5, unit: 's', decimals: 3 },
 ];
 
 /** The channels as this browser reads them: speed in the unit chosen on the Config page. */
@@ -33,8 +32,7 @@ export const channelsIn = (unit: SpeedUnit): ChannelDef[] => CHANNELS.map(ch =>
 
 export const DEFAULT_VISIBLE = new Set(['speed_kmh', 'throttle', 'brake']);
 
-// Recorded.tsx mirrors left/right in its GRAPH_PAD for the cursor maths.
-const PAD = { top: 20, right: 60, bottom: 40, left: 50 };
+export const GRAPH_PAD = { top: 20, right: 60, bottom: 40, left: 50 };
 const BAND_GAP = 4;
 const GRID_COLS = 8;
 const MAX_X_TICKS = 6;
@@ -66,8 +64,6 @@ interface Props {
   effectivePosition: number;
   cursorLocked: boolean;
   speedUnit: SpeedUnit;
-  xField?: 'normalized_track_position' | 'timestamp';
-  timeWindow?: number; // seconds, for time-based graphs
 }
 
 // ── Layout ───────────────────────────────────────────────────────────────────
@@ -121,13 +117,13 @@ function groupChannels(visibleChannels: Set<string>, unit: SpeedUnit): ChannelDe
 }
 
 function buildLayout(width: number, height: number, visibleChannels: Set<string>, laps: LapData[], unit: SpeedUnit): Layout {
-  const graphWidth = width - PAD.left - PAD.right;
-  const graphHeight = height - PAD.top - PAD.bottom;
+  const graphWidth = width - GRAPH_PAD.left - GRAPH_PAD.right;
+  const graphHeight = height - GRAPH_PAD.top - GRAPH_PAD.bottom;
   const groups = groupChannels(visibleChannels, unit);
   const n = groups.length;
   const bandHeight = n > 0 ? (graphHeight - BAND_GAP * (n - 1)) / n : 0;
   const bands = groups.map((group, i) => ({
-    top: PAD.top + i * (bandHeight + BAND_GAP),
+    top: GRAPH_PAD.top + i * (bandHeight + BAND_GAP),
     height: bandHeight,
     channels: group.map(def => channelRange(def, laps)),
   }));
@@ -137,52 +133,31 @@ function buildLayout(width: number, height: number, visibleChannels: Set<string>
 const toY = (band: Band, ch: BandChannel, val: number) =>
   band.top + band.height * (1 - (val - ch.min) / (ch.max - ch.min));
 
-// ── X mapping ────────────────────────────────────────────────────────────────
-
-interface XMapper {
-  isTimeBased: boolean;
-  timeMin: number;
-  timeMax: number;
-  timeSpan: number;
-  norm: (s: TelemetryPoint) => number;
-}
-
-function buildXMapper(laps: LapData[], xField: Props['xField'], timeWindow?: number): XMapper {
-  const isTimeBased = xField === 'timestamp';
-  const ref = laps[0];
-  if (!isTimeBased || !ref || ref.data.length === 0) {
-    return { isTimeBased, timeMin: 0, timeMax: 1, timeSpan: 1, norm: s => s.normalized_track_position };
-  }
-  const timeMax = ref.data[ref.data.length - 1].timestamp ?? 0;
-  // Anchor the domain to a fixed window so the graph scrolls smoothly
-  const timeSpan = Math.max(1e-9, timeWindow ?? (timeMax - (ref.data[0].timestamp ?? 0)));
-  const timeMin = timeMax - timeSpan;
-  return { isTimeBased, timeMin, timeMax, timeSpan, norm: s => ((s.timestamp ?? timeMin) - timeMin) / timeSpan };
-}
+// ── Sample lookup ────────────────────────────────────────────────────────────
 
 // Index range covering [zStart, zEnd] with one sample of slack either side.
-function visibleRange(samples: TelemetryPoint[], norm: XMapper['norm'], zStart: number, zEnd: number): [number, number] {
+function visibleRange(samples: TelemetryPoint[], zStart: number, zEnd: number): [number, number] {
   const last = samples.length - 1;
-  const first = samples.findIndex(s => norm(s) >= zStart);
+  const first = samples.findIndex(s => s.normalized_track_position >= zStart);
   const startI = first === -1 ? 0 : Math.max(0, first - 1);
   let endI = last;
   for (let i = last; i >= 0; i--) {
-    if (norm(samples[i]) <= zEnd) { endI = Math.min(last, i + 1); break; }
+    if (samples[i].normalized_track_position <= zEnd) { endI = Math.min(last, i + 1); break; }
   }
   return [startI, endI];
 }
 
 // Nearest sample to a normalised x position (samples are monotonic in x).
-function sampleNear(samples: TelemetryPoint[], norm: XMapper['norm'], pos: number): TelemetryPoint | null {
+function sampleNear(samples: TelemetryPoint[], pos: number): TelemetryPoint | null {
   if (samples.length === 0) return null;
   let lo = 0;
   let hi = samples.length - 1;
   while (lo < hi) {
     const mid = (lo + hi) >> 1;
-    if (norm(samples[mid]) < pos) lo = mid + 1; else hi = mid;
+    if (samples[mid].normalized_track_position < pos) lo = mid + 1; else hi = mid;
   }
   const prev = samples[lo - 1];
-  if (prev && Math.abs(norm(prev) - pos) < Math.abs(norm(samples[lo]) - pos)) return prev;
+  if (prev && Math.abs(prev.normalized_track_position - pos) < Math.abs(samples[lo].normalized_track_position - pos)) return prev;
   return samples[lo];
 }
 
@@ -212,8 +187,6 @@ const fmtTick = (ch: ChannelDef, v: number) => {
   return Number.isInteger(t) ? String(t) : t.toFixed(ch.decimals === 0 ? 0 : 1);
 };
 
-const fmtDistance = (dist: number) => (dist >= 1000 ? `${(dist / 1000).toFixed(2)} km` : `${Math.round(dist)} m`);
-
 // ── Data layer ───────────────────────────────────────────────────────────────
 
 function drawGrid(ctx: CanvasRenderingContext2D, layout: Layout) {
@@ -221,18 +194,18 @@ function drawGrid(ctx: CanvasRenderingContext2D, layout: Layout) {
   ctx.strokeStyle = GRID;
   ctx.lineWidth = 1;
   for (let i = 0; i <= GRID_COLS; i++) {
-    const x = crisp(PAD.left + (i / GRID_COLS) * graphWidth);
+    const x = crisp(GRAPH_PAD.left + (i / GRID_COLS) * graphWidth);
     ctx.beginPath();
-    ctx.moveTo(x, PAD.top);
-    ctx.lineTo(x, PAD.top + graphHeight);
+    ctx.moveTo(x, GRAPH_PAD.top);
+    ctx.lineTo(x, GRAPH_PAD.top + graphHeight);
     ctx.stroke();
   }
   ctx.strokeStyle = GRID_STRONG;
   bands.slice(1).forEach(band => {
     const y = crisp(band.top - BAND_GAP / 2);
     ctx.beginPath();
-    ctx.moveTo(PAD.left, y);
-    ctx.lineTo(PAD.left + graphWidth, y);
+    ctx.moveTo(GRAPH_PAD.left, y);
+    ctx.lineTo(GRAPH_PAD.left + graphWidth, y);
     ctx.stroke();
   });
 }
@@ -246,7 +219,7 @@ function drawBandLabels(ctx: CanvasRenderingContext2D, layout: Layout) {
     ctx.textBaseline = 'alphabetic';
     band.channels.forEach((ch, row) => {
       ctx.fillStyle = ch.def.color;
-      ctx.fillText(ch.def.label, PAD.left + graphWidth + 8, band.top + 14 + row * 16);
+      ctx.fillText(ch.def.label, GRAPH_PAD.left + graphWidth + 8, band.top + 14 + row * 16);
     });
     // Max at the top and min at the bottom on the left; a shared band has one scale
     const axis = band.channels[0];
@@ -254,9 +227,9 @@ function drawBandLabels(ctx: CanvasRenderingContext2D, layout: Layout) {
     ctx.fillStyle = AXIS_TEXT;
     ctx.textAlign = 'right';
     ctx.textBaseline = 'top';
-    ctx.fillText(fmtTick(axis.def, axis.max), PAD.left - 8, band.top);
+    ctx.fillText(fmtTick(axis.def, axis.max), GRAPH_PAD.left - 8, band.top);
     ctx.textBaseline = 'bottom';
-    ctx.fillText(fmtTick(axis.def, axis.min), PAD.left - 8, band.top + band.height);
+    ctx.fillText(fmtTick(axis.def, axis.min), GRAPH_PAD.left - 8, band.top + band.height);
   }
 }
 
@@ -272,7 +245,7 @@ function fillDelta(ctx: CanvasRenderingContext2D, band: Band, pts: [number, numb
   const fillSide = (clipTop: number, clipBottom: number, color: string) => {
     ctx.save();
     ctx.beginPath();
-    ctx.rect(PAD.left, clipTop, last - first + 2, clipBottom - clipTop);
+    ctx.rect(GRAPH_PAD.left, clipTop, last - first + 2, clipBottom - clipTop);
     ctx.clip();
     tracePath(ctx, pts);
     ctx.lineTo(last, zeroY);
@@ -291,17 +264,16 @@ function drawBand(
   layout: Layout,
   band: Band,
   laps: LapData[],
-  xm: XMapper,
   zoomRange: [number, number],
 ) {
   const [zStart, zEnd] = zoomRange;
   const xScale = layout.graphWidth / Math.max(1e-9, zEnd - zStart);
-  const toX = (s: TelemetryPoint) => PAD.left + (xm.norm(s) - zStart) * xScale;
+  const toX = (s: TelemetryPoint) => GRAPH_PAD.left + (s.normalized_track_position - zStart) * xScale;
   const shared = band.channels.length > 1;
 
   ctx.save();
   ctx.beginPath();
-  ctx.rect(PAD.left, band.top, layout.graphWidth, band.height);
+  ctx.rect(GRAPH_PAD.left, band.top, layout.graphWidth, band.height);
   ctx.clip();
   ctx.lineJoin = 'round';
 
@@ -312,15 +284,15 @@ function drawBand(
       ctx.strokeStyle = GRID_STRONG;
       ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.moveTo(PAD.left, zeroY);
-      ctx.lineTo(PAD.left + layout.graphWidth, zeroY);
+      ctx.moveTo(GRAPH_PAD.left, zeroY);
+      ctx.lineTo(GRAPH_PAD.left + layout.graphWidth, zeroY);
       ctx.stroke();
     }
 
     laps.forEach((lap, lapIdx) => {
       const samples = lap.data;
       if (samples.length < 2) return;
-      const [startI, endI] = visibleRange(samples, xm.norm, zStart, zEnd);
+      const [startI, endI] = visibleRange(samples, zStart, zEnd);
       const pts: [number, number][] = [];
       for (let i = startI; i <= endI; i++) {
         const s = samples[i];
@@ -344,7 +316,7 @@ function drawBand(
   ctx.restore();
 }
 
-function drawXAxis(ctx: CanvasRenderingContext2D, layout: Layout, laps: LapData[], xm: XMapper, zoomRange: [number, number]) {
+function drawXAxis(ctx: CanvasRenderingContext2D, layout: Layout, laps: LapData[], zoomRange: [number, number]) {
   const ref = laps[0];
   if (!ref || ref.data.length === 0) return;
   const [zStart, zEnd] = zoomRange;
@@ -356,11 +328,10 @@ function drawXAxis(ctx: CanvasRenderingContext2D, layout: Layout, laps: LapData[
   const ticks = Math.max(1, Math.min(MAX_X_TICKS, Math.floor(layout.graphWidth / MIN_TICK_WIDTH)));
   for (let t = 0; t <= ticks; t++) {
     const targetPos = zStart + (t / ticks) * posSpan;
-    const x = PAD.left + (t / ticks) * layout.graphWidth;
-    const label = xm.isTimeBased
-      ? `${(xm.timeMin + targetPos * xm.timeSpan - xm.timeMax).toFixed(0)}s`
-      : fmtDistance(ref.data[Math.max(0, Math.min(ref.data.length - 1, Math.round(targetPos * (ref.data.length - 1))))]?.cumulative_distance ?? 0);
-    ctx.fillText(label, x, PAD.top + layout.graphHeight + 16);
+    const x = GRAPH_PAD.left + (t / ticks) * layout.graphWidth;
+    const last = ref.data.length - 1;
+    const label = formatDistance(ref.data[Math.max(0, Math.min(last, Math.round(targetPos * last)))]?.cumulative_distance ?? 0);
+    ctx.fillText(label, x, GRAPH_PAD.top + layout.graphHeight + 16);
   }
 }
 
@@ -368,18 +339,17 @@ function drawData(canvas: HTMLCanvasElement, props: Props) {
   const prepared = prepareCanvas(canvas);
   if (!prepared) return;
   const { ctx, width, height } = prepared;
-  const { laps, visibleChannels, zoomRange, xField, timeWindow } = props;
+  const { laps, visibleChannels, zoomRange } = props;
 
   const layout = buildLayout(width, height, visibleChannels, laps, props.speedUnit);
-  const xm = buildXMapper(laps, xField, timeWindow);
 
   ctx.fillStyle = BG;
   ctx.fillRect(0, 0, width, height);
 
   drawGrid(ctx, layout);
   drawBandLabels(ctx, layout);
-  for (const band of layout.bands) drawBand(ctx, layout, band, laps, xm, zoomRange);
-  drawXAxis(ctx, layout, laps, xm, zoomRange);
+  for (const band of layout.bands) drawBand(ctx, layout, band, laps, zoomRange);
+  drawXAxis(ctx, layout, laps, zoomRange);
 }
 
 // ── Cursor layer ─────────────────────────────────────────────────────────────
@@ -388,7 +358,7 @@ function drawCursor(canvas: HTMLCanvasElement, props: Props) {
   const prepared = prepareCanvas(canvas);
   if (!prepared) return;
   const { ctx, width, height } = prepared;
-  const { laps, visibleChannels, zoomRange, effectivePosition, cursorLocked, xField, timeWindow } = props;
+  const { laps, visibleChannels, zoomRange, effectivePosition, cursorLocked } = props;
 
   ctx.clearRect(0, 0, width, height);
 
@@ -396,15 +366,14 @@ function drawCursor(canvas: HTMLCanvasElement, props: Props) {
   if (effectivePosition < zStart || effectivePosition > zEnd) return;
 
   const layout = buildLayout(width, height, visibleChannels, laps, props.speedUnit);
-  const xm = buildXMapper(laps, xField, timeWindow);
-  const x = PAD.left + ((effectivePosition - zStart) / Math.max(1e-9, zEnd - zStart)) * layout.graphWidth;
+  const x = GRAPH_PAD.left + ((effectivePosition - zStart) / Math.max(1e-9, zEnd - zStart)) * layout.graphWidth;
 
   ctx.strokeStyle = CURSOR;
   ctx.lineWidth = 1;
   ctx.setLineDash(cursorLocked ? [] : [4, 4]);
   ctx.beginPath();
-  ctx.moveTo(x, PAD.top);
-  ctx.lineTo(x, height - PAD.bottom);
+  ctx.moveTo(x, GRAPH_PAD.top);
+  ctx.lineTo(x, height - GRAPH_PAD.bottom);
   ctx.stroke();
   ctx.setLineDash([]);
 
@@ -412,7 +381,7 @@ function drawCursor(canvas: HTMLCanvasElement, props: Props) {
   for (const band of layout.bands) {
     for (const ch of band.channels) {
       for (const lap of laps) {
-        const s = sampleNear(lap.data, xm.norm, effectivePosition);
+        const s = sampleNear(lap.data, effectivePosition);
         if (!s) continue;
         const y = toY(band, ch, s[ch.def.key] as number);
         if (y < band.top || y > band.top + band.height) continue;
@@ -428,7 +397,7 @@ function drawCursor(canvas: HTMLCanvasElement, props: Props) {
 // ── Component ────────────────────────────────────────────────────────────────
 
 function TelemetryGraphCanvas(props: Props) {
-  const { laps, visibleChannels, zoomRange, effectivePosition, cursorLocked, speedUnit, xField = 'normalized_track_position', timeWindow } = props;
+  const { laps, visibleChannels, zoomRange, effectivePosition, cursorLocked, speedUnit } = props;
   const dataCanvasRef = useRef<HTMLCanvasElement>(null);
   const cursorCanvasRef = useRef<HTMLCanvasElement>(null);
   const drawRef = useRef<() => void>(() => {});
@@ -437,17 +406,17 @@ function TelemetryGraphCanvas(props: Props) {
   useEffect(() => {
     const canvas = dataCanvasRef.current;
     if (!canvas || laps.length === 0) return;
-    drawRef.current = () => drawData(canvas, { laps, visibleChannels, zoomRange, effectivePosition, cursorLocked, speedUnit, xField, timeWindow });
+    drawRef.current = () => drawData(canvas, { laps, visibleChannels, zoomRange, effectivePosition, cursorLocked, speedUnit });
     drawRef.current();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [laps, visibleChannels, zoomRange, speedUnit, xField, timeWindow]);
+  }, [laps, visibleChannels, zoomRange, speedUnit]);
 
   useEffect(() => {
     const canvas = cursorCanvasRef.current;
     if (!canvas) return;
-    cursorDrawRef.current = () => drawCursor(canvas, { laps, visibleChannels, zoomRange, effectivePosition, cursorLocked, speedUnit, xField, timeWindow });
+    cursorDrawRef.current = () => drawCursor(canvas, { laps, visibleChannels, zoomRange, effectivePosition, cursorLocked, speedUnit });
     cursorDrawRef.current();
-  }, [laps, visibleChannels, zoomRange, effectivePosition, cursorLocked, speedUnit, xField, timeWindow]);
+  }, [laps, visibleChannels, zoomRange, effectivePosition, cursorLocked, speedUnit]);
 
   // Persistent observers, created once; they call whatever draw is current
   useEffect(() => {

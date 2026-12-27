@@ -1,7 +1,7 @@
-import type { CarStatus, CarTelemetry, LapData } from '../types/telemetry';
+import type { CarTelemetry, LapData } from '@/types/telemetry';
 
 export interface DrsZone {
-  /** Activation point: where DRS first becomes allowed, metres from the start line. */
+  /** Activation point, metres from the start line. */
   start: number;
   /** Where cars close it again, or null until someone has driven the whole zone. */
   end: number | null;
@@ -23,13 +23,8 @@ export class DrsZoneLearner {
   private openedAt = new Map<number, number>();
   private zoneList: DrsZone[] = [];
 
-  update(laps: LapData[] | undefined, _status: CarStatus[] | undefined, telemetry: CarTelemetry[] | undefined, trackId: number | undefined): void {
-    if (trackId !== this.trackId) {
-      this.trackId = trackId;
-      this.lastOpen.clear();
-      this.openedAt.clear();
-      this.zoneList = [];
-    }
+  update(laps: LapData[] | undefined, telemetry: CarTelemetry[] | undefined, trackId: number | undefined): void {
+    if (trackId !== this.trackId) this.reset(trackId);
     if (!laps || !telemetry) return;
     let changed = false;
     laps.forEach((car, idx) => {
@@ -53,6 +48,13 @@ export class DrsZoneLearner {
     if (changed) this.zoneList = [...this.zoneList].sort((a, b) => a.start - b.start).map(z => ({ ...z }));
   }
 
+  private reset(trackId: number | undefined): void {
+    this.trackId = trackId;
+    this.lastOpen.clear();
+    this.openedAt.clear();
+    this.zoneList = [];
+  }
+
   // Same zone: starts close together, or the span opens inside a known zone.
   private absorb(span: DrsZone): boolean {
     const zone = this.zoneList.find(z =>
@@ -70,12 +72,7 @@ export class DrsZoneLearner {
 
   seed(trackId: number | undefined, zones: DrsZone[]): void {
     if (trackId === undefined || !zones.length) return;
-    if (trackId !== this.trackId) {
-      this.trackId = trackId;
-      this.lastOpen.clear();
-      this.openedAt.clear();
-      this.zoneList = [];
-    }
+    if (trackId !== this.trackId) this.reset(trackId);
     for (const z of zones) this.absorb(z);
     this.zoneList = [...this.zoneList].sort((a, b) => a.start - b.start);
   }
@@ -91,11 +88,7 @@ export class SectorBoundaryLearner {
   private bounds: [number | null, number | null] = [null, null];
 
   update(laps: LapData[] | undefined, trackId: number | undefined): void {
-    if (trackId !== this.trackId) {
-      this.trackId = trackId;
-      this.lastSector.clear();
-      this.bounds = [null, null];
-    }
+    if (trackId !== this.trackId) this.reset(trackId);
     if (!laps) return;
     laps.forEach((car, idx) => {
       const prev = this.lastSector.get(idx);
@@ -110,6 +103,12 @@ export class SectorBoundaryLearner {
     });
   }
 
+  private reset(trackId: number | undefined): void {
+    this.trackId = trackId;
+    this.lastSector.clear();
+    this.bounds = [null, null];
+  }
+
   distances(): [number | null, number | null] {
     return this.bounds;
   }
@@ -118,11 +117,7 @@ export class SectorBoundaryLearner {
   // smaller distance seen live still wins.
   seed(trackId: number | undefined, s1: number | null, s2: number | null): void {
     if (trackId === undefined) return;
-    if (trackId !== this.trackId) {
-      this.trackId = trackId;
-      this.lastSector.clear();
-      this.bounds = [null, null];
-    }
+    if (trackId !== this.trackId) this.reset(trackId);
     const pick = (known: number | null, given: number | null) =>
       given == null ? known : known == null ? given : Math.min(known, given);
     const next: [number | null, number | null] = [pick(this.bounds[0], s1), pick(this.bounds[1], s2)];

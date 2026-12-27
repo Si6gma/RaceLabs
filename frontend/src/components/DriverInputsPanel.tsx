@@ -1,16 +1,13 @@
 import { memo, useLayoutEffect, useRef } from 'react';
 import { useTelemetryStore } from '@/stores/telemetryStore';
 import { formatGear } from '@/utils/formatters';
+import { DEFAULT_REDLINE } from '@/utils/telemetryAdapter';
 import { useSettings, speedValue, speedLabel } from '@/stores/settingsStore';
 
 const GREEN = '#00E85A';
 const RED   = '#FF2044';
 const BLUE  = '#4D8BFF';
 const OFF   = '#1E2834';
-
-// F1 23/24 power units limit at 13,000 rpm; the car status packet carries the
-// exact figure once the backend forwards it.
-const DEFAULT_REDLINE = 13000;
 
 // ── Rev bar: shift lights and tachometer in one strip ────────────────────────
 // Fifteen lamps, five per colour, lit against the redline as the real dash is.
@@ -97,8 +94,6 @@ function GValue({ label, value, alert, unit }: { label: string; value: number; a
   );
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-
 function DriverInputsPanel() {
   const t = useTelemetryStore(s => s.currentFrame?.telemetry);
   const m = useTelemetryStore(s => s.currentFrame?.motion);
@@ -116,8 +111,7 @@ function DriverInputsPanel() {
   const lonG     = m?.g_force_lon ?? 0;
   const gMag     = Math.sqrt(latG * latG + lonG * lonG);
 
-  // Accumulate micro-trace in a ref — avoids subscribing to the 1000-frame
-  // frameHistory array and re-running a .slice().map() on every update.
+  // The micro-trace keeps its own few samples rather than slicing the full frame history on every update.
   const traceRef = useRef<{ throttle: number; brake: number }[]>([]);
   useLayoutEffect(() => {
     const entry = { throttle, brake };
@@ -132,7 +126,7 @@ function DriverInputsPanel() {
       <RevBar rpm={rpm} revPercent={revPct} />
 
       <div className="flex flex-col gap-4 p-3">
-        {/* Speed + gear: read from across the room */}
+        {/* Speed and gear, large enough to read at a distance */}
         <div className="flex items-end justify-between shrink-0">
           <div className="flex items-baseline gap-1.5">
             <span className="font-telemetry font-bold leading-none tabular-nums text-motorsport-text" style={{ fontSize: '56px' }}>
@@ -153,7 +147,6 @@ function DriverInputsPanel() {
           </div>
         </div>
 
-        {/* G-Force */}
         <div className="pt-3 border-t border-motorsport-border grid grid-cols-3 gap-2 shrink-0">
           <GValue label="Lat G" value={latG} alert={Math.abs(latG) > 3} />
           <GValue label="Lon G" value={lonG} alert={lonG < -2} />

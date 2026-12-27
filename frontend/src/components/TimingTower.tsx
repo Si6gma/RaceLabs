@@ -1,6 +1,6 @@
 import { memo, useEffect, useRef } from 'react';
 import { useTelemetryStore } from '@/stores/telemetryStore';
-import { formatTime } from '@/utils/formatters';
+import { formatSectorTime, formatTime } from '@/utils/formatters';
 import { GapTracker, RACE_SESSION_TYPES, type Gap } from '@/utils/raceGaps';
 import { SectorTracker, type SectorColour } from '@/utils/sectorTimes';
 import CarSelector from '@/components/CarSelector';
@@ -22,8 +22,8 @@ function deltaColor(ms: number): string {
 const GOOD = '#00E85A';
 const BAD  = '#FF2044';
 
-// Pace on the last lap both cars completed: their lap time minus ours.
-// Positive means they were slower than us, which is good either side.
+// Pace on the last lap both cars completed: the other car's lap time minus the viewed car's.
+// Positive means the other car was slower.
 function GapRow({ label, gap, name, teamId, behind, pace }: {
   label: string; gap: Gap | null; name: string; teamId?: number; behind: boolean; pace: { lap: number; ms: number } | null;
 }) {
@@ -89,7 +89,7 @@ function TimingTower() {
   const currentMs = l?.current_lap_time_ms ?? 0;
   // The backend only knows a best lap once it is recording, so prefer what the
   // tracker has seen the viewed car set this session.
-  // Until a lap completes on screen, the last lap time is the best we know.
+  // Until a lap completes on screen, the last lap time is the best one known.
   const lastLapMs = l?.last_lap_time_ms ?? 0;
   const bestMs    = sectors.current.tracker.bestLapFor(viewedIdx) ?? session?.best_lap_time ?? (lastLapMs > 0 ? lastLapMs : null);
   const invalid   = l?.current_lap_invalid ?? false;
@@ -167,7 +167,6 @@ function TimingTower() {
         </div>
         )}
 
-        {/* Sectors */}
         <div className="px-3 py-2.5 shrink-0">
           <div className="grid grid-cols-3 gap-2">
             {sectorTimes.map((sec, i) => (
@@ -177,7 +176,7 @@ function TimingTower() {
                   className="font-telemetry text-[15px] font-semibold tabular-nums leading-none"
                   style={{ color: sec ? SECTOR_COLOURS[sec.colour] : '#7689A0' }}
                 >
-                  {sec ? formatTime(sec.ms).replace(/^0:/, '') : '--.---'}
+                  {formatSectorTime(sec?.ms)}
                 </span>
               </div>
             ))}

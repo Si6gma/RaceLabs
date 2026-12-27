@@ -18,24 +18,24 @@ interface Props {
   laps: LapTrace[];
   /** Anything but 'laps' paints the first lap as a gradient, over the others in their own colours. */
   colouring: TrackColouring;
-  currentPoint?: TelemetryPoint | null;
-  currentPoints?: CurrentPoint[];
+  /** Where each lap is at the graph's cursor. */
+  currentPoints: CurrentPoint[];
 }
 
-export default function TrackMapViewer({ laps, colouring, currentPoint, currentPoints }: Props) {
+export default function TrackMapViewer({ laps, colouring, currentPoints }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const drawRef = useRef<() => void>(() => {});
   const rafRef = useRef<number | null>(null);
 
-  // Pan/zoom state kept in refs — no React re-renders on interaction
+  // Pan and zoom live in refs so that dragging does not re-render
   const transformRef = useRef({ scale: 1, panX: 0, panY: 0 });
   const isDragging = useRef(false);
   const lastMouse = useRef({ x: 0, y: 0 });
 
   // The hovered points change on every mouse move; the draw reads them through a ref
   // so the main effect (canvas sizing, resize observer) is not rebuilt each time.
-  const pointsRef = useRef<CurrentPoint[]>([]);
-  pointsRef.current = currentPoints ?? (currentPoint ? [{ point: currentPoint, color: '#fff' }] : []);
+  const pointsRef = useRef(currentPoints);
+  pointsRef.current = currentPoints;
 
   const scheduleDraw = useCallback(() => {
     if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
@@ -45,7 +45,6 @@ export default function TrackMapViewer({ laps, colouring, currentPoint, currentP
     });
   }, []);
 
-  // Main draw effect — re-runs when lap data or current point changes
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -71,7 +70,7 @@ export default function TrackMapViewer({ laps, colouring, currentPoint, currentP
       const H = rect.height;
       ctx.clearRect(0, 0, W, H);
 
-      // Ground plane convention (both CSV and normalised live frames): X = lateral, Y = longitudinal, Z = altitude.
+      // Stored laps use X and Y as the ground plane and Z as altitude.
       let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
       laps.forEach(({ data }) => {
         data.forEach(s => {
@@ -163,10 +162,9 @@ export default function TrackMapViewer({ laps, colouring, currentPoint, currentP
         ctx.fillText(label, x + nx * (half + 12), y + ny * (half + 12));
       }
 
-      // Current-point dots — drawn in screen space so they're always 5px radius
+      // Drawn in screen space so the dots keep their size at any zoom
       pointsRef.current.forEach(({ point, color }) => {
-        const sx = (point.world_position_x - cx) * S + W / 2 + panX;
-        const sy = (point.world_position_y - cy) * S + H / 2 + panY;
+        const [sx, sy] = toScreen(point);
         ctx.fillStyle = color;
         ctx.beginPath();
         ctx.arc(sx, sy, 5, 0, Math.PI * 2);
@@ -197,9 +195,9 @@ export default function TrackMapViewer({ laps, colouring, currentPoint, currentP
   }, [laps, colouring]);
 
   // Redraw the dots when the hovered position moves
-  useEffect(() => { scheduleDraw(); }, [currentPoint, currentPoints, scheduleDraw]);
+  useEffect(() => { scheduleDraw(); }, [currentPoints, scheduleDraw]);
 
-  // Wheel zoom — non-passive so we can preventDefault
+  // Registered by hand because React's wheel listener is passive and cannot preventDefault
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;

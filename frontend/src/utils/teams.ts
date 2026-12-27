@@ -1,5 +1,5 @@
-// F1 23/24 team ids as the game reports them.
-export const TEAM_COLORS: Record<number, string> = {
+// Team ids as the game reports them.
+const TEAM_COLORS: Record<number, string> = {
   0:  '#00D2BE',  // Mercedes
   1:  '#E8002D',  // Ferrari
   2:  '#3671C6',  // Red Bull

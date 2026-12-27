@@ -1,16 +1,21 @@
 """
 CSV Import Service - orchestrates parsing, normalization, and database storage.
 """
+import csv
+import io
 import uuid
 import logging
+from datetime import datetime
 from typing import List, Dict, Any, Optional, AsyncGenerator
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, delete
 
-from app.csv_parser import validate_csv_preview, stream_csv_rows, CSVParseStats
+from app.csv_parser import validate_csv_preview, stream_csv_rows
 from app.csv_normalizer import normalize_telemetry_data
-from app.resampler import resample_lap
+from app.resampler import build_resampled_point_list, resample_lap
 from app.models import ImportedSession, ImportedLap, TelemetrySample, SessionField, GridLap
+
+logger = logging.getLogger(__name__)
 
 
 def normalize_nickname(raw: str) -> Optional[str]:
@@ -18,7 +23,10 @@ def normalize_nickname(raw: str) -> Optional[str]:
     stripped = raw.strip()
     return stripped or None
 
-logger = logging.getLogger(__name__)
+
+def utc_iso(value: Optional[datetime]) -> Optional[str]:
+    """A stored (naive, UTC) time as ISO 8601 with its zone, or browsers read it as local time."""
+    return f"{value.isoformat()}Z" if value else None
 
 
 class CSVImportService:
@@ -225,7 +233,7 @@ class CSVImportService:
                 "lap_count": session.lap_count,
                 "sample_count": session.sample_count,
                 "best_lap_time_ms": session.best_lap_time_ms,
-                "created_at": session.created_at.isoformat() if session.created_at else None,
+                "created_at": utc_iso(session.created_at),
             },
         }
     
@@ -236,27 +244,8 @@ class CSVImportService:
         )
         sessions = result.scalars().all()
         
-        return [
-            {
-                "id": str(s.id),
-                "name": s.name,
-                "track": s.track,
-                "track_id": s.track_id,
-                "track_length": s.track_length,
-                "car_id": s.car_id,
-                "session_type": s.session_type,
-                "source": s.source,
-                "file_name": s.file_name,
-                "created_at": s.created_at.isoformat() if s.created_at else None,
-                "sample_count": s.sample_count,
-                "lap_count": s.lap_count,
-                "best_lap_time_ms": s.best_lap_time_ms,
-                "status": s.status,
-                "extra_data": s.extra_data,
-            }
-            for s in sessions
-        ]
-    
+        return [self._session_to_dict(s) for s in sessions]
+
     async def get_session(self, session_id: str) -> Optional[Dict[str, Any]]:
         """Get a single session with its laps."""
         result = await self.db.execute(
@@ -273,6 +262,19 @@ class CSVImportService:
         )
         laps = laps_result.scalars().all()
         
+        return {**self._session_to_dict(session), "laps": [self._lap_to_dict(lap) for lap in laps]}
+
+    async def rename_session(self, session_id: str, name: str) -> Optional[Dict[str, Any]]:
+        """Rename a session. Returns the updated session dict, or None if it does not exist."""
+        session = await self.db.get(ImportedSession, uuid.UUID(session_id))
+        if not session:
+            return None
+        session.name = name
+        await self.db.commit()
+        return await self.get_session(session_id)
+
+    @staticmethod
+    def _session_to_dict(session: ImportedSession) -> Dict[str, Any]:
         return {
             "id": str(session.id),
             "name": session.name,
@@ -283,23 +285,13 @@ class CSVImportService:
             "session_type": session.session_type,
             "source": session.source,
             "file_name": session.file_name,
-            "created_at": session.created_at.isoformat() if session.created_at else None,
+            "created_at": utc_iso(session.created_at),
             "sample_count": session.sample_count,
             "lap_count": session.lap_count,
             "best_lap_time_ms": session.best_lap_time_ms,
             "status": session.status,
             "extra_data": session.extra_data,
-            "laps": [self._lap_to_dict(lap) for lap in laps],
         }
-
-    async def rename_session(self, session_id: str, name: str) -> Optional[Dict[str, Any]]:
-        """Rename a session. Returns the updated session dict, or None if it does not exist."""
-        session = await self.db.get(ImportedSession, uuid.UUID(session_id))
-        if not session:
-            return None
-        session.name = name
-        await self.db.commit()
-        return await self.get_session(session_id)
 
     @staticmethod
     def _lap_to_dict(lap: ImportedLap) -> Dict[str, Any]:
@@ -418,6 +410,18 @@ class CSVImportService:
             for s in samples
         ]
     
+    async def _session_samples(self, session_id: uuid.UUID, lap_numbers: Optional[List[int]]) -> List[TelemetrySample]:
+        """A session's samples in lap order, optionally only for some lap numbers."""
+        query = select(TelemetrySample).where(TelemetrySample.session_id == session_id)
+        if lap_numbers:
+            query = query.where(TelemetrySample.lap_id.in_(
+                select(ImportedLap.id).where(
+                    ImportedLap.session_id == session_id, ImportedLap.lap_number.in_(lap_numbers)
+                )
+            ))
+        result = await self.db.execute(query.order_by(TelemetrySample.lap_id, TelemetrySample.bin_index))
+        return result.scalars().all()
+
     async def get_session_telemetry(self, session_id: str, lap_numbers: Optional[List[int]] = None) -> Dict[str, Any]:
         """Get telemetry for a session, optionally filtered by lap numbers."""
         result = await self.db.execute(
@@ -427,26 +431,8 @@ class CSVImportService:
         if not session:
             return {}
         
-        # Build query for samples
-        query = select(TelemetrySample).where(TelemetrySample.session_id == uuid.UUID(session_id))
-        
-        if lap_numbers:
-            # Get lap IDs for these lap numbers
-            laps_result = await self.db.execute(
-                select(ImportedLap).where(
-                    ImportedLap.session_id == uuid.UUID(session_id),
-                    ImportedLap.lap_number.in_(lap_numbers)
-                )
-            )
-            laps = laps_result.scalars().all()
-            lap_ids = [lap.id for lap in laps]
-            query = query.where(TelemetrySample.lap_id.in_(lap_ids))
-        
-        query = query.order_by(TelemetrySample.lap_id, TelemetrySample.bin_index)
-        
-        samples_result = await self.db.execute(query)
-        samples = samples_result.scalars().all()
-        
+        samples = await self._session_samples(session.id, lap_numbers)
+
         return {
             "session_id": session_id,
             "samples": [
@@ -504,8 +490,6 @@ class CSVImportService:
     
     async def get_lap_resampled(self, lap_id: str) -> Optional[List[Dict[str, Any]]]:
         """Get pre-computed resampled telemetry for a lap."""
-        from app.resampler import build_resampled_point_list
-
         result = await self.db.execute(
             select(ImportedLap).where(ImportedLap.id == uuid.UUID(lap_id))
         )
@@ -516,9 +500,6 @@ class CSVImportService:
 
     async def export_session_csv(self, session_id: str, lap_numbers: Optional[List[int]] = None) -> str:
         """Export session data to CSV string."""
-        import csv
-        import io
-        
         result = await self.db.execute(
             select(ImportedSession).where(ImportedSession.id == uuid.UUID(session_id))
         )
@@ -526,25 +507,8 @@ class CSVImportService:
         if not session:
             return ""
         
-        # Get samples
-        query = select(TelemetrySample).where(TelemetrySample.session_id == uuid.UUID(session_id))
-        
-        if lap_numbers:
-            laps_result = await self.db.execute(
-                select(ImportedLap).where(
-                    ImportedLap.session_id == uuid.UUID(session_id),
-                    ImportedLap.lap_number.in_(lap_numbers)
-                )
-            )
-            laps = laps_result.scalars().all()
-            lap_ids = [lap.id for lap in laps]
-            query = query.where(TelemetrySample.lap_id.in_(lap_ids))
-        
-        query = query.order_by(TelemetrySample.lap_id, TelemetrySample.bin_index)
-        
-        samples_result = await self.db.execute(query)
-        samples = samples_result.scalars().all()
-        
+        samples = await self._session_samples(session.id, lap_numbers)
+
         # Build CSV
         output = io.StringIO()
         fieldnames = [

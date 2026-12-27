@@ -104,7 +104,7 @@ def validate_csv_preview(file_content: str, max_rows: int = 10) -> CSVValidation
             if parsed:
                 result.sample_rows.append(parsed)
         
-        result.row_count = sum(1 for _ in csv.DictReader(lines[1:], delimiter=delimiter))
+        result.row_count = sum(1 for _ in csv.DictReader(lines, delimiter=delimiter))
         return result
         
     except Exception as e:

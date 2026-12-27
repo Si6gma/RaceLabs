@@ -10,6 +10,10 @@ from fastapi import WebSocket
 
 logger = logging.getLogger(__name__)
 
+# Broadcasts are awaited by the packet worker, so a client that stops reading holds up
+# telemetry and recording. Past this it is dropped.
+SEND_TIMEOUT_SECONDS = 1.0
+
 
 class ConnectionManager:
     def __init__(self):
@@ -19,6 +23,7 @@ class ConnectionManager:
             "replay": set(),
             "session": set(),
         }
+        self._closing: Set[asyncio.Task] = set()
         self._lock = asyncio.Lock()
 
     async def connect(self, websocket: WebSocket):
@@ -49,36 +54,23 @@ class ConnectionManager:
         data = msgpack.packb(message, default=str, use_bin_type=True)
         targets = self.subscriptions.get(channel, self.active_connections) if channel else self.active_connections
 
-        disconnected = set()
         for connection in list(targets):
             try:
-                await connection.send_bytes(data)
+                await asyncio.wait_for(connection.send_bytes(data), SEND_TIMEOUT_SECONDS)
             except Exception:
-                disconnected.add(connection)
-        
-        if disconnected:
-            async with self._lock:
-                for conn in disconnected:
-                    self.active_connections.discard(conn)
-                    for sub in self.subscriptions.values():
-                        sub.discard(conn)
+                await self.disconnect(connection)
+                # In the background: closing a stalled socket can stall too. Closing it
+                # makes the browser reconnect instead of showing a frozen dashboard.
+                task = asyncio.create_task(self._close(connection))
+                self._closing.add(task)
+                task.add_done_callback(self._closing.discard)
 
-    async def broadcast_binary(self, data: bytes, channel: Optional[str] = None):
-        targets = self.subscriptions.get(channel, self.active_connections) if channel else self.active_connections
-        
-        disconnected = set()
-        for connection in list(targets):
-            try:
-                await connection.send_bytes(data)
-            except Exception:
-                disconnected.add(connection)
-        
-        if disconnected:
-            async with self._lock:
-                for conn in disconnected:
-                    self.active_connections.discard(conn)
-                    for sub in self.subscriptions.values():
-                        sub.discard(conn)
+    @staticmethod
+    async def _close(websocket: WebSocket):
+        try:
+            await websocket.close()
+        except Exception as e:
+            logger.debug(f"Closing a dropped client failed: {e!r}")
 
 
 manager = ConnectionManager()

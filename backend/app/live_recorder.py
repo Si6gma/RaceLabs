@@ -109,6 +109,8 @@ class _CarLap:
     lap_number: int
     last: Dict[str, Any]
     invalid: bool = False
+    # As on _LapInProgress: a change without a lap increment is the final lap completing.
+    start_last_lap_ms: int = 0
 
 
 def sector_ms(lap: Dict[str, Any], number: int) -> int:
@@ -444,7 +446,7 @@ class LiveRecorder:
 
         current = self._current
         if current.samples and is_flashback(current.samples[-1], sample):
-            self._flashback(current, float(sample.get("lap_distance") or 0))
+            self._flashback(current, float(sample.get("lap_distance") or 0), session_time)
         current.samples.append(sample)
 
     def on_lap_all(self, lap_all: List[Dict[str, Any]], session_time: float):
@@ -513,16 +515,18 @@ class LiveRecorder:
             if lap.get("result_status") in _SKIPPED_RESULT_STATUS or lap_num <= 0:
                 self._grid.pop(index, None)
                 continue
+            last_lap_ms = int(lap.get("last_lap_time_ms") or 0)
             car = self._grid.get(index)
-            if car is not None and lap_num == car.lap_number:
+            finished = car is not None and lap_num == car.lap_number and last_lap_ms not in (0, car.start_last_lap_ms)
+            if car is not None and lap_num == car.lap_number and not finished:
                 car.last = lap
                 car.invalid = car.invalid or bool(lap.get("current_lap_invalid"))
                 continue
-            if car is not None and lap_num == car.lap_number + 1:
-                done = complete_grid_lap(index, car, int(lap.get("last_lap_time_ms") or 0))
+            if car is not None and (finished or lap_num == car.lap_number + 1):
+                done = complete_grid_lap(index, car, last_lap_ms)
                 if done is not None:
                     self._pending_grid.append(done)
-            self._grid[index] = _CarLap(lap_num, lap, bool(lap.get("current_lap_invalid")))
+            self._grid[index] = _CarLap(lap_num, lap, bool(lap.get("current_lap_invalid")), last_lap_ms)
 
     def _reset_grid(self):
         self._grid = {}
@@ -547,10 +551,12 @@ class LiveRecorder:
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 
-    def _flashback(self, lap: _LapInProgress, lap_distance: float):
+    def _flashback(self, lap: _LapInProgress, lap_distance: float, session_time: float):
         kept = rewind_samples(lap.samples, lap_distance)
         dropped = len(lap.samples) - len(kept)
         lap.samples = kept
+        # The game's clock rewinds too: replays search these frames by time, so keep them in order.
+        lap.field_frames = [f for f in lap.field_frames if f["t"] < session_time]
         lap.flashbacks += 1
         self._flashbacks += 1
         logger.info(f"Live recorder flashback on lap {lap.lap_number}: dropped {dropped} samples")

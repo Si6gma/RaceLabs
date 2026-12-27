@@ -382,6 +382,31 @@ class FieldAndGridTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(laps[1], GridLapResult(1, 1, 93000, 28000, 60500, 4500, False))
         self.assertEqual(self.rec.status()["grid_laps"], 2)
 
+    async def test_a_cars_final_lap_completes_without_a_lap_increment(self):
+        # The last lap of a race: last_lap_time_ms updates at the flag, the counter stays put.
+        self.drive_lap(1)
+        self.rec.on_lap_all([grid_lap(5, 4900.0, last_lap_time_ms=83000)], 100.0)
+        self.rec.on_lap_all([grid_lap(5, 10.0, last_lap_time_ms=91000, sector1_time_ms=0)], 100.2)
+        self.rec.on_lap_all([grid_lap(5, 60.0, last_lap_time_ms=91000)], 100.4)
+        self.rec.stop()
+        await self.rec.drain()
+
+        self.assertEqual(self.flushed[0], [GridLapResult(0, 5, 91000, 28000, 60500, 2500, True)])
+
+    async def test_a_flashback_drops_the_field_frames_it_rewound(self):
+        self.drive_lap(1, count=30)
+        for t in (110.0, 120.0, 129.0):
+            self.rec.on_lap_all([grid_lap(1, t)], t)
+        # Back to where the lap was at session time 115
+        self.rec.on_sample(sample(1, 15), META)
+        for i in range(16, 50):
+            self.rec.on_sample(sample(1, i), META)
+        self.rec.on_lap_all([grid_lap(1, 130.0)], 116.0)
+        self.rec.on_sample(sample(2, 0, last_lap_time_ms=92345), META)
+        await self.rec.drain()
+
+        self.assertEqual([f["t"] for f in self.saved[0].field_frames], [110.0, 116.0])
+
     async def test_grid_lap_without_time_or_sectors(self):
         self.drive_lap(1)
         self.rec.on_lap_all([grid_lap(1, 100.0, sector1_time_ms=0), grid_lap(1, 100.0)], 100.0)

@@ -2,15 +2,17 @@
 Telemetry Suite - Main FastAPI Application
 """
 import asyncio
+import hmac
 import logging
 import json
+import uuid
 from contextlib import asynccontextmanager
-from typing import Dict, Any, List, Optional
+from typing import Annotated, Dict, Any, List, Optional
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, UploadFile, File, Depends, Query, Request
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, UploadFile, File, Form, Depends, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse, PlainTextResponse, JSONResponse
-from pydantic import BaseModel, Field
+from fastapi.responses import PlainTextResponse, JSONResponse
+from pydantic import AfterValidator, BaseModel, Field
 
 from app.config import get_settings
 from app.database import init_db, get_db, async_session
@@ -28,6 +30,9 @@ settings = get_settings()
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
+# A UUID in a path: anything else is a 422 rather than an error inside the service.
+UUIDStr = Annotated[str, AfterValidator(lambda value: str(uuid.UUID(value)))]
+
 lights: Optional[HALights] = None  # set in lifespan when Home Assistant is configured
 recorder = LiveRecorder(async_session)
 pipeline.set_recorder(recorder)
@@ -41,10 +46,17 @@ async def udp_handler(data: bytes):
         await manager.broadcast(frame, channel="live")
 
 
+def _log_udp_failure(task: asyncio.Task):
+    if not task.cancelled() and task.exception():
+        logger.error(f"UDP receiver died, no telemetry will arrive: {task.exception()!r}")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Application lifespan manager"""
     logger.info("Starting Telemetry Suite...")
+    if not settings.CONTROL_KEY:
+        logger.warning("CONTROL_KEY is not set: anyone who can reach this server can record, rename and delete")
     await init_db()
     async with async_session() as db:
         for track_id, stored in (await TrackSectorsService(db).get_all()).items():
@@ -56,6 +68,7 @@ async def lifespan(app: FastAPI):
         logger.info("Recording was on before the restart; resumed")
 
     udp_task = asyncio.create_task(receiver.start(udp_handler))
+    udp_task.add_done_callback(_log_udp_failure)
 
     global lights
     lights_task = None
@@ -74,10 +87,7 @@ async def lifespan(app: FastAPI):
     udp_task.cancel()
     if lights_task:
         lights_task.cancel()
-    try:
-        await udp_task
-    except asyncio.CancelledError:
-        pass
+    await asyncio.gather(udp_task, return_exceptions=True)
     logger.info("Telemetry Suite stopped")
 
 
@@ -95,7 +105,7 @@ def control_key_allows(method: str, path: str, presented: Optional[str], control
     """Whether a request may pass: reads are always open, writes under /api/ need the key."""
     if not control_key or method not in _CONTROL_METHODS or not path.startswith("/api/"):
         return True
-    return presented == control_key
+    return hmac.compare_digest((presented or "").encode(), control_key.encode())
 
 
 # Registered before CORS so CORS wraps it and the 403 carries CORS headers.
@@ -110,7 +120,6 @@ async def control_key_guard(request: Request, call_next):
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -271,7 +280,7 @@ async def validate_csv_upload(
 @app.post("/api/import/csv")
 async def import_csv(
     file: UploadFile = File(...),
-    session_name: Optional[str] = None,
+    session_name: Optional[str] = Form(None),
     db: AsyncSession = Depends(get_db),
 ):
     """Import a CSV telemetry file. Returns the imported session."""
@@ -305,7 +314,7 @@ async def get_imported_sessions(db: AsyncSession = Depends(get_db)):
 
 
 @app.get("/api/import/sessions/{session_id}")
-async def get_imported_session(session_id: str, db: AsyncSession = Depends(get_db)):
+async def get_imported_session(session_id: UUIDStr, db: AsyncSession = Depends(get_db)):
     """Get a single imported session with laps."""
     service = CSVImportService(db)
     session = await service.get_session(session_id)
@@ -320,7 +329,7 @@ class SessionRename(BaseModel):
 
 @app.patch("/api/import/sessions/{session_id}")
 async def rename_imported_session(
-    session_id: str, body: SessionRename, db: AsyncSession = Depends(get_db)
+    session_id: UUIDStr, body: SessionRename, db: AsyncSession = Depends(get_db)
 ):
     """Rename an imported or live session."""
     service = CSVImportService(db)
@@ -332,7 +341,7 @@ async def rename_imported_session(
 
 @app.get("/api/import/sessions/{session_id}/telemetry")
 async def get_session_telemetry(
-    session_id: str,
+    session_id: UUIDStr,
     lap_numbers: Optional[List[int]] = Query(None),
     db: AsyncSession = Depends(get_db),
 ):
@@ -345,7 +354,7 @@ async def get_session_telemetry(
 
 
 @app.get("/api/import/sessions/{session_id}/field")
-async def get_session_field(session_id: str, db: AsyncSession = Depends(get_db)):
+async def get_session_field(session_id: UUIDStr, db: AsyncSession = Depends(get_db)):
     """Where the whole field was during each recorded lap, with participants and team ids."""
     data = await CSVImportService(db).get_session_field(session_id)
     if data is None:
@@ -354,7 +363,7 @@ async def get_session_field(session_id: str, db: AsyncSession = Depends(get_db))
 
 
 @app.get("/api/import/sessions/{session_id}/grid")
-async def get_session_grid(session_id: str, db: AsyncSession = Depends(get_db)):
+async def get_session_grid(session_id: UUIDStr, db: AsyncSession = Depends(get_db)):
     """Every car's completed laps in a live-recorded session."""
     data = await CSVImportService(db).get_session_grid(session_id)
     if data is None:
@@ -367,7 +376,7 @@ class LapNicknameUpdate(BaseModel):
 
 
 @app.patch("/api/import/laps/{lap_id}")
-async def set_lap_nickname(lap_id: str, body: LapNicknameUpdate, db: AsyncSession = Depends(get_db)):
+async def set_lap_nickname(lap_id: UUIDStr, body: LapNicknameUpdate, db: AsyncSession = Depends(get_db)):
     """Set a lap's nickname; an empty string clears it. Returns the lap."""
     service = CSVImportService(db)
     lap = await service.set_lap_nickname(lap_id, body.nickname)
@@ -377,7 +386,7 @@ async def set_lap_nickname(lap_id: str, body: LapNicknameUpdate, db: AsyncSessio
 
 
 @app.get("/api/import/laps/{lap_id}/telemetry")
-async def get_lap_telemetry(lap_id: str, db: AsyncSession = Depends(get_db)):
+async def get_lap_telemetry(lap_id: UUIDStr, db: AsyncSession = Depends(get_db)):
     """Get telemetry samples for a specific lap."""
     service = CSVImportService(db)
     samples = await service.get_lap_telemetry(lap_id)
@@ -385,7 +394,7 @@ async def get_lap_telemetry(lap_id: str, db: AsyncSession = Depends(get_db)):
 
 
 @app.get("/api/import/laps/{lap_id}/resampled")
-async def get_lap_resampled(lap_id: str, db: AsyncSession = Depends(get_db)):
+async def get_lap_resampled(lap_id: UUIDStr, db: AsyncSession = Depends(get_db)):
     """Get resampled (fixed-distance grid) telemetry for a specific lap."""
     service = CSVImportService(db)
     samples = await service.get_lap_resampled(lap_id)
@@ -395,7 +404,7 @@ async def get_lap_resampled(lap_id: str, db: AsyncSession = Depends(get_db)):
 
 
 @app.delete("/api/import/sessions/{session_id}")
-async def delete_imported_session(session_id: str, db: AsyncSession = Depends(get_db)):
+async def delete_imported_session(session_id: UUIDStr, db: AsyncSession = Depends(get_db)):
     """Delete an imported session."""
     service = CSVImportService(db)
     success = await service.delete_session(session_id)
@@ -406,7 +415,7 @@ async def delete_imported_session(session_id: str, db: AsyncSession = Depends(ge
 
 @app.get("/api/import/sessions/{session_id}/export")
 async def export_session_csv(
-    session_id: str,
+    session_id: UUIDStr,
     lap_numbers: Optional[List[int]] = Query(None),
     format: str = "csv",
     db: AsyncSession = Depends(get_db),

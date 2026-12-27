@@ -1,4 +1,4 @@
-from pydantic_settings import BaseSettings
+from pydantic_settings import BaseSettings, SettingsConfigDict
 from functools import lru_cache
 
 
@@ -7,7 +7,8 @@ class Settings(BaseSettings):
     UDP_PORT: int = 20777
     WS_PORT: int = 8000
     APP_NAME: str = "Telemetry Suite"
-    DEBUG: bool = True
+    # Logs every SQL statement, including each recorded sample batch.
+    DEBUG: bool = False
     # Room lamps through Home Assistant. Off unless both URL and token are set.
     HA_URL: str = ""
     HA_TOKEN: str = ""
@@ -20,8 +21,7 @@ class Settings(BaseSettings):
     # When set, every POST/PUT/PATCH/DELETE under /api/ must carry it as X-Control-Key.
     CONTROL_KEY: str = ""
 
-    class Config:
-        env_file = ".env"
+    model_config = SettingsConfigDict(env_file=".env")
 
 
 @lru_cache()

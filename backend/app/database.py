@@ -53,6 +53,12 @@ async def init_db():
             WHERE drs_zones_version IS DISTINCT FROM {DRS_ZONES_VERSION}
         """))
 
+        # Laps are read, deleted and foreign-key checked by these; without them each scans every sample.
+        for column in ("session_id", "lap_id"):
+            await conn.execute(text(
+                f"CREATE INDEX IF NOT EXISTS ix_telemetry_samples_{column} ON telemetry_samples ({column})"
+            ))
+
         # Convert telemetry_samples to a TimescaleDB hypertable partitioned by time.
         # create_hypertable is idempotent when if_not_exists => TRUE.
         await conn.execute(text("""

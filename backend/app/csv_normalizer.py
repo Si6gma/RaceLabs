@@ -385,7 +385,10 @@ def normalize_telemetry_data(raw_rows: List[Dict[str, Any]], track_length: float
         compute_normalized_track_position(samples_for_metrics, lap_track_length)
         compute_trajectory_curvature(samples_for_metrics)
         detect_sectors(samples_for_metrics)
-        compute_delta_times(samples_for_metrics, best_lap.samples if best_lap else None)
+
+    # Deltas are matched by track position, so every lap needs its positions first.
+    for lap in laps:
+        compute_delta_times(lap.samples, best_lap.samples if best_lap else None)
     
     # Session metadata
     car_ids = set(s.raw.get("carId") for s in samples if s.raw.get("carId"))

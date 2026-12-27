@@ -150,5 +150,6 @@ __pycache__/
 # Claude
 CLAUDE.md
 
-# Race lights on/off and brightness, written by the backend in local dev
+# Lights and recording switches, written by the backend in local dev
 backend/lights_state.json
+backend/recording_state.json
